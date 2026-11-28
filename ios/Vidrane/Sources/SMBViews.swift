@@ -53,7 +53,7 @@ struct SMBAddView: View {
                     password = ""
                     dismiss()
                 } catch {
-                    self.error = error.localizedDescription
+                    self.error = SafeNetworkError.message(error)
                 }
             }
             .disabled(host.isEmpty || share.isEmpty || user.isEmpty)
@@ -234,7 +234,7 @@ struct SMBBrowserView: View {
             message = nil
         } catch {
             files = []
-            message = error.localizedDescription
+            message = SafeNetworkError.message(error)
         }
     }
 
@@ -260,7 +260,7 @@ struct SMBBrowserView: View {
             )
             library.playRemoteMPV(relay, title: entry.name)
         } catch {
-            message = error.localizedDescription
+            message = SafeNetworkError.message(error)
         }
     }
 
@@ -279,7 +279,7 @@ struct SMBBrowserView: View {
             if play { library.play(file) }
         } catch {
             if let tmp { tmpCleanup(tmp) }
-            message = error.localizedDescription
+            message = SafeNetworkError.message(error)
         }
     }
 
@@ -295,7 +295,7 @@ struct SMBBrowserView: View {
                 try await $0.createDirectory(named: folderName, in: directory)
             }
             await reload()
-        } catch { message = error.localizedDescription }
+        } catch { message = SafeNetworkError.message(error) }
         busy = false
     }
 
@@ -305,7 +305,7 @@ struct SMBBrowserView: View {
         do {
             try await withConnection { try await $0.remove(entry) }
             await reload()
-        } catch { message = error.localizedDescription }
+        } catch { message = SafeNetworkError.message(error) }
         busy = false
     }
 }

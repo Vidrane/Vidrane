@@ -99,6 +99,7 @@ final class SMBConnection {
         guard !entry.isDirectory, offset >= 0,
               count > 0, count <= 128 * 1024,
               offset <= Int64.max - Int64(count) else { throw SMBError.invalidPath }
+        try await checkAncestors(path)
         let begin = UInt64(offset)
         let end = begin + UInt64(count)
         var result = Data()
@@ -139,8 +140,8 @@ final class SMBConnection {
     }
 
     func remove(_ entry: SMBEntry) async throws {
-        guard entry.path != root else { throw SMBError.outsideShare }
         let path = try checked(entry.path)
+        guard path != root else { throw SMBError.outsideShare }
         try await checkAncestors(path)
         if entry.isDirectory {
             try await client.removeDirectory(atPath: path, recursive: false)

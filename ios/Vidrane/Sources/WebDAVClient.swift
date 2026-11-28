@@ -73,7 +73,9 @@ enum WebDAVURLPolicy {
         if !parts.percentEncodedPath.hasSuffix("/") {
             parts.percentEncodedPath += "/"
         }
-        guard let url = parts.url else { throw WebDAVError.invalidURL }
+        guard let url = parts.url, isWithinRoot(url, root: url) else {
+            throw WebDAVError.invalidURL
+        }
         return url
     }
 
@@ -88,15 +90,24 @@ enum WebDAVURLPolicy {
         }
         // Reject traversal, including percent-encoded dot segments. The HTTP
         // client must never follow hrefs outside the configured root.
-        let decoded = a.percentEncodedPath.removingPercentEncoding ?? a.path
-        let base = b.percentEncodedPath.removingPercentEncoding ?? b.path
-        let normalized = decoded.split(separator: "/", omittingEmptySubsequences: true)
-        guard !normalized.contains(where: { $0 == "." || $0 == ".." }) else {
-            return false
-        }
+        guard b.scheme?.lowercased() == "https", b.host != nil,
+              b.user == nil, b.password == nil, b.query == nil, b.fragment == nil,
+              let decoded = safePath(a.percentEncodedPath),
+              let base = safePath(b.percentEncodedPath) else { return false }
         let normalizedBase = base.hasSuffix("/") ? base : base + "/"
         return decoded == String(normalizedBase.dropLast())
             || decoded.hasPrefix(normalizedBase)
+    }
+
+    private static func safePath(_ encoded: String) -> String? {
+        let lower = encoded.lowercased()
+        guard !lower.contains("%2f"), !lower.contains("%5c"),
+              let decoded = encoded.removingPercentEncoding,
+              !decoded.contains("\\"), !decoded.contains("%"),
+              !decoded.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+              !decoded.split(separator: "/").contains(where: { $0 == "." || $0 == ".." })
+        else { return nil }
+        return decoded
     }
 
     static func resolve(href: String, directory: URL, root: URL) -> URL? {

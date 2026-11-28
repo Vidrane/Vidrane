@@ -56,7 +56,7 @@ struct SFTPAddView: View {
                         password = ""
                         dismiss()
                     } catch {
-                        errorText = error.localizedDescription
+                        errorText = SafeNetworkError.message(error)
                     }
                 }
                 .disabled(host.isEmpty || username.isEmpty || trustedKey.isEmpty)
@@ -231,7 +231,7 @@ struct SFTPBrowserView: View {
         ) { result in
             switch result {
             case .success(let urls): Task { await uploadFiles(urls) }
-            case .failure(let error): errorText = error.localizedDescription
+            case .failure(let error): errorText = SafeNetworkError.message(error)
             }
         }
         .alert("Новая папка SFTP", isPresented: $creatingFolder) {
@@ -282,7 +282,7 @@ struct SFTPBrowserView: View {
         } catch {
             if let connection { await connection.close() }
             files = []
-            errorText = error.localizedDescription
+            errorText = SafeNetworkError.message(error)
         }
     }
 
@@ -300,7 +300,7 @@ struct SFTPBrowserView: View {
             await reload()
         } catch {
             if let connection { await connection.close() }
-            errorText = error.localizedDescription
+            errorText = SafeNetworkError.message(error)
         }
         mutating = false
     }
@@ -319,7 +319,7 @@ struct SFTPBrowserView: View {
             await reload()
         } catch {
             if let connection { await connection.close() }
-            errorText = error.localizedDescription
+            errorText = SafeNetworkError.message(error)
         }
         mutating = false
     }
@@ -340,7 +340,7 @@ struct SFTPBrowserView: View {
             await reload()
         } catch {
             if let connection { await connection.close() }
-            errorText = error.localizedDescription
+            errorText = SafeNetworkError.message(error)
         }
         mutating = false
     }
@@ -367,7 +367,7 @@ struct SFTPBrowserView: View {
             )
             library.playRemoteMPV(relay, title: entry.name)
         } catch {
-            errorText = error.localizedDescription
+            errorText = SafeNetworkError.message(error)
         }
     }
 
@@ -382,7 +382,7 @@ struct SFTPBrowserView: View {
             )
             library.playSFTP(source, title: entry.name)
         } catch {
-            errorText = error.localizedDescription
+            errorText = SafeNetworkError.message(error)
         }
     }
 

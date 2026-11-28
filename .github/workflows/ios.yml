@@ -39,6 +39,16 @@ jobs:
             ios/Vidrane/Sources/WebDAVClient.swift tests/WebDAVClientSmoke.swift \
             -L target/release -lvidrane_ffi -liconv -o /tmp/vidrane-dav-smoke
           /tmp/vidrane-dav-smoke
+      - name: HTTP resume and network security policy checks
+        if: matrix.profile == 'Personal'
+        run: |
+          swiftc -import-objc-header ios/Vidrane/Sources/VidraneBridge.h \
+            ios/Vidrane/Sources/HTTPResumePolicy.swift ios/Vidrane/Sources/SFTPErrorPolicy.swift \
+            ios/Vidrane/Sources/SMBErrorPolicy.swift ios/Vidrane/Sources/WebDAVClient.swift \
+            ios/Vidrane/Sources/WebDAVStreamError.swift ios/Vidrane/Sources/RemoteTransferPolicy.swift \
+            ios/Vidrane/Sources/SafeNetworkError.swift tests/NetworkPolicySmoke.swift \
+            -L target/release -lvidrane_ffi -liconv -o /tmp/vidrane-network-policy
+          /tmp/vidrane-network-policy
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Prepare pinned libmpv/FFmpeg for main build

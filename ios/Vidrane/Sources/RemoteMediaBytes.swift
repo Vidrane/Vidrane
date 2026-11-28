@@ -92,7 +92,8 @@ actor WebDAVRemoteBytes: RemoteMediaBytes {
             defer { bytes.task.cancel() }
             guard let http = response as? HTTPURLResponse,
                   let range = http.value(forHTTPHeaderField: "Content-Range"),
-                  http.statusCode == 206 else {
+                  http.statusCode == 206,
+                  HTTPResumePolicy.identityEncoding(http) else {
                 throw WebDAVStreamError.unsupportedRange
             }
             let total = range.withCString {
@@ -102,7 +103,7 @@ actor WebDAVRemoteBytes: RemoteMediaBytes {
                 throw WebDAVStreamError.invalidRange
             }
             var iterator = bytes.makeAsyncIterator()
-            guard try await iterator.next() != nil else {
+            guard try await iterator.next() != nil, try await iterator.next() == nil else {
                 throw WebDAVStreamError.invalidResponse
             }
             return WebDAVRemoteBytes(
@@ -147,7 +148,6 @@ actor WebDAVRemoteBytes: RemoteMediaBytes {
             try Task.checkCancellation()
             guard result.count < count else { throw WebDAVStreamError.invalidResponse }
             result.append(byte)
-            if result.count == count { break }
         }
         guard result.count == count else { throw WebDAVStreamError.invalidResponse }
         return result

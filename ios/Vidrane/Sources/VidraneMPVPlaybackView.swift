@@ -237,14 +237,14 @@ private struct MPVRenderSurface: UIViewRepresentable {
             do {
                 try video.attachRenderContext()
             } catch {
-                session.errorMessage = "Ошибка рендеринга libmpv: \(error)"
+                session.errorMessage = "Ошибка рендеринга libmpv: \(SafeNetworkError.message(error))"
                 video.teardown()
                 return UIView()
             }
             session.load()
             return video
         } catch {
-            session.errorMessage = "Не удалось запустить libmpv: \(error)"
+            session.errorMessage = "Не удалось запустить libmpv: \(SafeNetworkError.message(error))"
             return UIView()
         }
     }

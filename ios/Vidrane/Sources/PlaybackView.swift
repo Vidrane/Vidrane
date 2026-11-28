@@ -501,8 +501,8 @@ struct PlaybackView: View {
     private func updateProgress() {
         guard let item = player.currentItem else { return }
         if item.status == .failed || player.status == .failed {
-            playbackError = item.error?.localizedDescription
-                ?? player.error?.localizedDescription
+            playbackError = item.error.map { SafeNetworkError.message($0) }
+                ?? player.error.map { SafeNetworkError.message($0) }
                 ?? "Формат, кодек или источник недоступен системному плееру."
             return
         }

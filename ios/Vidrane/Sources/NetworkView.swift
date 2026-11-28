@@ -225,7 +225,7 @@ struct WebDAVAddView: View {
                         password = ""
                         dismiss()
                     } catch {
-                        errorText = error.localizedDescription
+                        errorText = SafeNetworkError.message(error)
                     }
                 }
                 .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -409,7 +409,7 @@ struct WebDAVFolderView: View {
             case .success(let urls):
                 Task { await uploadFiles(urls) }
             case .failure(let error):
-                errorText = error.localizedDescription
+                errorText = SafeNetworkError.message(error)
             }
         }
         .alert("Новая папка WebDAV", isPresented: $addingFolder) {
@@ -491,7 +491,7 @@ struct WebDAVFolderView: View {
             errorText = nil
         } catch {
             entries = []
-            errorText = error.localizedDescription
+            errorText = SafeNetworkError.message(error)
         }
     }
 
@@ -524,7 +524,7 @@ struct WebDAVFolderView: View {
             }
             await reload()
         } catch {
-            errorText = error.localizedDescription
+            errorText = SafeNetworkError.message(error)
         }
     }
 
@@ -539,7 +539,7 @@ struct WebDAVFolderView: View {
             }
             await reload()
         } catch {
-            errorText = error.localizedDescription
+            errorText = SafeNetworkError.message(error)
         }
     }
 
@@ -557,7 +557,7 @@ struct WebDAVFolderView: View {
             )
             library.playRemoteMPV(relay, title: entry.name)
         } catch {
-            errorText = error.localizedDescription
+            errorText = SafeNetworkError.message(error)
         }
     }
 
@@ -570,7 +570,7 @@ struct WebDAVFolderView: View {
             let source = try await WebDAVRangeStream.open(file: entry, access: access)
             library.playWebDAV(source, title: entry.name)
         } catch {
-            errorText = error.localizedDescription
+            errorText = SafeNetworkError.message(error)
         }
     }
 
@@ -587,7 +587,7 @@ struct WebDAVFolderView: View {
                 library: library
             )
         } catch {
-            errorText = error.localizedDescription
+            errorText = SafeNetworkError.message(error)
         }
     }
 }

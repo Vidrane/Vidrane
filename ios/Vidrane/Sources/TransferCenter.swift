@@ -316,7 +316,7 @@ final class TransferCenter: ObservableObject {
             if records[row].status == .running {
                 records[row].status = error is CancellationError ? .cancelled : .failed
                 records[row].error = error is CancellationError
-                    ? nil : "Передача не завершена: \(error.localizedDescription)"
+                    ? nil : "Передача не завершена: \(SafeNetworkError.message(error))"
                 journal[id]?.record = records[row]
             }
         }
@@ -436,100 +436,92 @@ final class TransferCenter: ObservableObject {
         )
         defer { session.invalidateAndCancel() }
 
-        var offset = actualPartSize(id)
-        // Without a stable ETag we do not assume an old HTTP partial is
-        // still the same object after a process restart.
-        if offset > 0 && entry.etag == nil {
-            try? fm.removeItem(at: partURL(id))
-            offset = 0
-        }
+        let requestedOffset = HTTPResumePolicy.startOffset(
+            partSize: actualPartSize(id), etag: entry.etag
+        )
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = 120
-        request.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range")
+        request.setValue("bytes=\(requestedOffset)-", forHTTPHeaderField: "Range")
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         if let auth { request.setValue(auth, forHTTPHeaderField: "Authorization") }
-        if offset > 0, let etag = entry.etag {
+        if requestedOffset > 0, let etag = HTTPResumePolicy.strongTag(entry.etag) {
             request.setValue(etag, forHTTPHeaderField: "If-Range")
         }
 
         let (bytes, response) = try await session.bytes(for: request)
-        guard let http = response as? HTTPURLResponse,
-              http.statusCode == 200 || http.statusCode == 206,
-              (http.value(forHTTPHeaderField: "Content-Encoding") ?? "identity").lowercased() == "identity" else {
-            throw WebDAVError.invalidResponse
+        defer { bytes.task.cancel() }
+        try Task.checkCancellation()
+        guard generations[id] == generation, let row = index(id),
+              records[row].status == .running else { throw CancellationError() }
+        guard let http = response as? HTTPURLResponse else {
+            throw HTTPResumeError.invalidResponse
         }
-
-        var expected: Int64?
-        if http.statusCode == 206 {
-            guard let header = http.value(forHTTPHeaderField: "Content-Range"),
-                  let range = Self.parseRange(header, offset: offset) else {
-                throw WebDAVStreamError.invalidRange
-            }
-            expected = range
-            if offset > 0, let previous = entry.etag,
-               let new = http.value(forHTTPHeaderField: "ETag"),
-               new != previous {
-                throw WebDAVStreamError.invalidResponse
-            }
-        } else {
-            // Server ignored Range or the object changed: re-download from
-            // byte zero without mixing old and new file contents.
-            offset = 0
-            if let len = http.value(forHTTPHeaderField: "Content-Length") {
-                expected = Int64(len)
-            }
-        }
-
-        if let tag = http.value(forHTTPHeaderField: "ETag"),
-           !tag.hasPrefix("W/") && !tag.contains("\n") {
-            journal[id]?.etag = tag
-        } else if offset == 0 {
+        let plan: HTTPDownloadPlan
+        do {
+            plan = try HTTPResumePolicy.plan(
+                response: http, requestedOffset: requestedOffset, previousTag: entry.etag
+            )
+        } catch HTTPResumeError.changedEntity {
+            // The next retry starts from zero. Never append to stale bytes.
             journal[id]?.etag = nil
+            persist()
+            throw HTTPResumeError.changedEntity
         }
-        let output = try prepareOutput(id, offset: offset)
+        // Clear the old validator durably before modifying the partial file,
+        // then publish the new validator only after truncation succeeds.
+        journal[id]?.etag = nil
+        try persistChecked()
+        let output = try prepareOutput(id, offset: plan.offset)
         defer { try? output.close() }
-        var written = offset
+        journal[id]?.etag = plan.etag
+        records[row].expectedBytes = plan.total
+        journal[id]?.record = records[row]
+        try persistChecked()
+
+        var written = plan.offset
         var batch = Data()
         batch.reserveCapacity(64 * 1024)
-
-        progress(id, generation: generation, bytes: written, expected: expected)
+        progress(id, generation: generation, bytes: written, expected: plan.total)
         for try await byte in bytes {
+            batch.append(byte)
             if batch.count == 64 * 1024 {
                 try Task.checkCancellation()
+                let next = try HTTPResumePolicy.checkedLength(
+                    written: written, additional: batch.count, total: plan.total
+                )
                 try output.write(contentsOf: batch)
-                written += Int64(batch.count)
+                written = next
                 batch.removeAll(keepingCapacity: true)
-                progress(id, generation: generation, bytes: written, expected: expected)
+                progress(id, generation: generation, bytes: written, expected: plan.total)
             }
-            batch.append(byte)
         }
         try Task.checkCancellation()
         if !batch.isEmpty {
+            let next = try HTTPResumePolicy.checkedLength(
+                written: written, additional: batch.count, total: plan.total
+            )
             try output.write(contentsOf: batch)
-            written += Int64(batch.count)
+            written = next
         }
-        guard written > 0, expected == nil || expected == written else {
-            throw WebDAVStreamError.invalidResponse
+        guard plan.total == nil || plan.total == written else {
+            throw HTTPResumeError.unexpectedLength
         }
         progress(id, generation: generation, bytes: written, expected: written)
         return written
     }
 
-    private static func parseRange(_ header: String, offset: Int64) -> Int64? {
-        guard offset >= 0 else { return nil }
-        let total = header.withCString { vidrane_download_range_total($0, UInt64(offset)) }
-        guard total > 0, total <= UInt64(Int64.max) else { return nil }
-        return Int64(total)
+    private func persistChecked() throws {
+        let snapshot = records.compactMap { journal[$0.id] }
+        let data = try JSONEncoder().encode(snapshot)
+        try data.write(to: journalFile, options: [.atomic, .completeFileProtectionUnlessOpen])
+        lastSaved = Date()
     }
 
     private func persist(throttled: Bool = false) {
         if throttled && Date().timeIntervalSince(lastSaved) < 1.5 { return }
-        lastSaved = Date()
-        let snapshot = records.compactMap { journal[$0.id] }
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
-        try? data.write(to: journalFile, options: [.atomic, .completeFileProtectionUnlessOpen])
+        try? persistChecked()
     }
 
     private func saveSecret(_ value: String, for id: UUID) throws {

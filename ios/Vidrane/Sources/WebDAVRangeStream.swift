@@ -4,26 +4,6 @@ import UniformTypeIdentifiers
 
 /// Server must honor HTTP byte ranges. Without that guarantee, AVFoundation
 /// could accidentally download an entire video for one metadata request.
-enum WebDAVStreamError: LocalizedError {
-    case unsupportedRange
-    case invalidResponse
-    case invalidRange
-    case stopped
-
-    var errorDescription: String? {
-        switch self {
-        case .unsupportedRange:
-            return "Сервер не поддерживает HTTP Range. Используйте «Скачать и воспроизвести»."
-        case .invalidResponse:
-            return "Некорректный ответ WebDAV-сервера при потоковом чтении."
-        case .invalidRange:
-            return "Сервер вернул неверный диапазон байтов."
-        case .stopped:
-            return "Поток был остановлен."
-        }
-    }
-}
-
 private final class StreamRedirectBlocker: NSObject, URLSessionTaskDelegate {
     func urlSession(
         _ session: URLSession,
@@ -48,6 +28,7 @@ private enum RangeResponse {
     ) -> Int64? {
         guard let http = response as? HTTPURLResponse,
               http.statusCode == 206,
+              HTTPResumePolicy.identityEncoding(http),
               start >= 0, end >= start,
               let header = http.value(forHTTPHeaderField: "Content-Range") else {
             return nil
@@ -125,6 +106,7 @@ final class WebDAVRangeStream: NSObject, AVAssetResourceLoaderDelegate {
             probe.cachePolicy = .reloadIgnoringLocalCacheData
             probe.timeoutInterval = 30
             probe.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+            probe.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
             if let authorization = access.authorizationHeader {
                 probe.setValue(authorization, forHTTPHeaderField: "Authorization")
             }
@@ -140,7 +122,7 @@ final class WebDAVRangeStream: NSObject, AVAssetResourceLoaderDelegate {
                 throw WebDAVStreamError.unsupportedRange
             }
             var iterator = bytes.makeAsyncIterator()
-            guard try await iterator.next() != nil else {
+            guard try await iterator.next() != nil, try await iterator.next() == nil else {
                 throw WebDAVStreamError.invalidResponse
             }
             let type = UTType(filenameExtension: file.name.components(separatedBy: ".").last ?? "")
@@ -235,6 +217,7 @@ final class WebDAVRangeStream: NSObject, AVAssetResourceLoaderDelegate {
         req.cachePolicy = .reloadIgnoringLocalCacheData
         req.timeoutInterval = 45
         req.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
+        req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         if let authorization { req.setValue(authorization, forHTTPHeaderField: "Authorization") }
         let (bytes, response) = try await transport.bytes(for: req)
         defer { bytes.task.cancel() }
@@ -249,7 +232,6 @@ final class WebDAVRangeStream: NSObject, AVAssetResourceLoaderDelegate {
             try Task.checkCancellation()
             guard data.count < count else { throw WebDAVStreamError.invalidResponse }
             data.append(byte)
-            if data.count == count { break }
         }
         guard data.count == count else { throw WebDAVStreamError.invalidResponse }
         return data
