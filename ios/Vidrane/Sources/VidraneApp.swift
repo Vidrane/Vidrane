@@ -49,7 +49,7 @@ struct AppRootView: View {
         .environmentObject(transfers)
         .onAppear { transfers.attach(library: library) }
         .fullScreenCover(item: $library.playback) { request in
-            PlaybackHostView(request: request)
+            PlaybackQueueHost(request: request)
         }
         .alert("Vidrane", isPresented: Binding(
             get: { library.errorMessage != nil },

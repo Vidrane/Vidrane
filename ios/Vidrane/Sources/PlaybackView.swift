@@ -18,6 +18,8 @@ struct PlaybackView: View {
 
     let request: PlaybackRequest
     let handoff: PlaybackHandoff?
+    @ObservedObject var queue: PlaybackQueueController
+    @EnvironmentObject private var library: MediaLibrary
     let isCurrent: () -> Bool
     let onTryLibmpv: ((PlaybackHandoff, Bool) -> Void)?
 
@@ -121,11 +123,12 @@ struct PlaybackView: View {
             updateProgress()
         }
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { message in
-            guard isCurrent(), let ended = message.object as? AVPlayerItem,
+            guard isCurrent(), !reachedEnd, let ended = message.object as? AVPlayerItem,
                   ended === player.currentItem else { return }
             reachedEnd = true
             operationState = .finished
             watchHistory.remove(url: request.url)
+            queue.move(.ended, from: request.id, library: library)
         }
         .onDisappear(perform: stop)
         .alert("Перемотка", isPresented: Binding(
@@ -193,6 +196,8 @@ struct PlaybackView: View {
                 Image(systemName: "arrow.counterclockwise")
             }
             .accessibilityLabel("Начать сначала")
+
+            PlaybackQueueControls(queue: queue, requestID: request.id, beforeMove: saveCheckpoint)
 
             if let onTryLibmpv {
                 Button("libmpv") { onTryLibmpv(snapshot(), false) }

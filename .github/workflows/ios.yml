@@ -32,6 +32,8 @@ jobs:
           /tmp/vidrane-seek-smoke
           swiftc ios/Vidrane/Sources/PlaybackTrack.swift tests/PlaybackTrackSmoke.swift -o /tmp/vidrane-track-smoke
           /tmp/vidrane-track-smoke
+          swiftc ios/Vidrane/Sources/PlaybackQueueOrder.swift tests/PlaybackQueueSmoke.swift -o /tmp/vidrane-queue-smoke
+          /tmp/vidrane-queue-smoke
       - name: AVFoundation asset compatibility smoke
         if: matrix.profile == 'Personal'
         run: |

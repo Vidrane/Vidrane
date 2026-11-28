@@ -126,7 +126,7 @@ final class VidraneMPVSession: ObservableObject {
             // libmpv's MPV_END_FILE_REASON_ERROR is 4.
             if reason == 4 {
                 errorMessage = "libmpv не смог открыть или декодировать этот файл."
-            } else if reason == 0 {
+            } else if reason == 0 && !reachedEnd {
                 reachedEnd = true
                 WatchHistory.shared.remove(url: request.url)
             }
@@ -270,7 +270,7 @@ final class VidraneMPVSession: ObservableObject {
         tracks = core.trackList()
     }
 
-    private func savePosition() {
+    func savePosition() {
         guard started, isCurrent(), seekState.permitsCheckpoint,
               operationState.permitsCheckpoint, duration >= 30 else { return }
         WatchHistory.shared.record(url: request.url, seconds: elapsed, duration: duration)
@@ -354,6 +354,8 @@ private struct MPVRenderSurface: UIViewRepresentable {
 struct VidraneMPVPlaybackView: View {
     let request: PlaybackRequest
     let onUseNative: ((PlaybackHandoff, Bool) -> Void)?
+    @ObservedObject var queue: PlaybackQueueController
+    @EnvironmentObject private var library: MediaLibrary
 
     @Environment(\.dismiss) private var dismiss
     @StateObject private var session: VidraneMPVSession
@@ -367,8 +369,10 @@ struct VidraneMPVPlaybackView: View {
     private let ticker = Timer.publish(every: 0.4, on: .main, in: .common).autoconnect()
 
     init(request: PlaybackRequest, handoff: PlaybackHandoff?,
-         isCurrent: @escaping () -> Bool, onUseNative: ((PlaybackHandoff, Bool) -> Void)?) {
+         queue: PlaybackQueueController, isCurrent: @escaping () -> Bool,
+         onUseNative: ((PlaybackHandoff, Bool) -> Void)?) {
         self.request = request
+        self.queue = queue
         self.onUseNative = onUseNative
         _session = StateObject(wrappedValue: VidraneMPVSession(
             request: request, handoff: handoff, isCurrent: isCurrent
@@ -380,6 +384,7 @@ struct VidraneMPVPlaybackView: View {
             HStack(spacing: 12) {
                 Text(request.title).lineLimit(1).font(.subheadline.weight(.medium))
                 Spacer()
+                PlaybackQueueControls(queue: queue, requestID: request.id, beforeMove: session.savePosition)
                 if let onUseNative {
                     Button("Apple / AVFoundation") { onUseNative(session.snapshot(), false) }
                         .font(.caption)
@@ -448,6 +453,9 @@ struct VidraneMPVPlaybackView: View {
         )) {
             Button("OK", role: .cancel) { session.seekError = nil }
         } message: { Text(session.seekError ?? "") }
+        .onChange(of: session.operationState) { state in
+            if state == .finished { queue.move(.ended, from: request.id, library: library) }
+        }
         .onChange(of: session.errorMessage) { error in
             if error != nil { onUseNative?(session.snapshot(), true) }
         }

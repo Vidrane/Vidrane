@@ -54,9 +54,10 @@ enum PlaybackDecoderAvailability {
 /// the same AVPlayer within PlaybackView.
 struct PlaybackHostView: View {
     let request: PlaybackRequest
+    @ObservedObject var queue: PlaybackQueueController
+    @Environment(\.dismiss) private var dismiss
     @AppStorage("decoderPreference") private var storedPreference = DecoderPreference.automatic.rawValue
     @AppStorage("playerPresentation") private var playerPresentation = PlayerPresentation.vidrane.rawValue
-    @AppStorage("keepScreenOn") private var keepScreenOn = true
     @State private var route: PlaybackRoute?
 
     private var compatible: Set<PlaybackBackend> {
@@ -98,18 +99,18 @@ struct PlaybackHostView: View {
             case .unknown: break
             }
         }
-        guard !Task.isCancelled, route == nil else { return }
+        guard !Task.isCancelled, queue.isCurrent(request.id), route == nil else { return }
         route = PlaybackRoute(backend: backend, compatible: available)
     }
 
     private func isCurrent(_ generation: UUID) -> Bool {
-        route?.generation == generation
+        queue.isCurrent(request.id) && route?.generation == generation
     }
 
     private func change(_ generation: UUID, to target: PlaybackBackend,
                         snapshot: PlaybackHandoff, automatic: Bool) {
         if automatic && storedPreference != DecoderPreference.automatic.rawValue { return }
-        guard var updated = route,
+        guard queue.isCurrent(request.id), var updated = route,
               updated.change(from: generation, to: target,
                 snapshot: snapshot, automatic: automatic) else { return }
         route = updated
@@ -122,7 +123,7 @@ struct PlaybackHostView: View {
                     if current.backend == .libmpv {
                         #if canImport(MPVKit)
                         VidraneMPVPlaybackView(
-                            request: request, handoff: current.handoff,
+                            request: request, handoff: current.handoff, queue: queue,
                             isCurrent: { isCurrent(current.generation) },
                             onUseNative: compatible.contains(.native) ? { snapshot, automatic in
                                 change(current.generation, to: .native, snapshot: snapshot, automatic: automatic)
@@ -131,7 +132,7 @@ struct PlaybackHostView: View {
                         #endif
                     } else {
                         PlaybackView(
-                            request: request, handoff: current.handoff,
+                            request: request, handoff: current.handoff, queue: queue,
                             isCurrent: { isCurrent(current.generation) },
                             onTryLibmpv: compatible.contains(.libmpv) ? { snapshot, automatic in
                                 change(current.generation, to: .libmpv, snapshot: snapshot, automatic: automatic)
@@ -141,13 +142,12 @@ struct PlaybackHostView: View {
                 }
                 .id(current.generation)
             } else {
-                ProgressView()
+                VStack {
+                    ProgressView()
+                    Button("Отмена") { dismiss() }
+                }
             }
         }
         .task(id: request.id) { await resolveRoute() }
-        .onAppear {
-            UIApplication.shared.isIdleTimerDisabled = keepScreenOn
-        }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
     }
 }

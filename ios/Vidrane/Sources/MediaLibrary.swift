@@ -51,18 +51,21 @@ struct PlaybackRequest: Identifiable {
     let webDAVStream: WebDAVRangeStream?
     let sftpStream: SFTPRangeStream?
     let remoteRelay: MediaLoopbackRelay?
+    let queueFiles: [LocalMedia]
 
     init(
         url: URL, title: String,
         webDAVStream: WebDAVRangeStream? = nil,
         sftpStream: SFTPRangeStream? = nil,
-        remoteRelay: MediaLoopbackRelay? = nil
+        remoteRelay: MediaLoopbackRelay? = nil,
+        queueFiles: [LocalMedia] = []
     ) {
         self.url = url
         self.title = title
         self.webDAVStream = webDAVStream
         self.sftpStream = sftpStream
         self.remoteRelay = remoteRelay
+        self.queueFiles = queueFiles
     }
 }
 
@@ -312,12 +315,30 @@ final class MediaLibrary: ObservableObject {
         return file
     }
 
-    func play(_ file: LocalMedia) {
+    func localPlaybackRequest(_ file: LocalMedia, queueFiles: [LocalMedia] = []) throws -> PlaybackRequest {
+        let url = try managedSource(file)
+        guard !file.isDirectory, file.kind.playable,
+              try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+            throw LocalFileError.invalidLocation
+        }
+        return PlaybackRequest(url: url, title: file.name, queueFiles: queueFiles)
+    }
+
+    func play(_ file: LocalMedia, in orderedFiles: [LocalMedia]? = nil) {
         guard !file.isDirectory, file.kind.playable else {
             errorMessage = "Для этого типа файла пока не реализован просмотр."
             return
         }
-        playback = PlaybackRequest(url: file.url, title: file.name)
+        do {
+            var seen = Set<String>()
+            let candidates = (orderedFiles ?? [file]).filter {
+                !$0.isDirectory && $0.kind.playable && seen.insert($0.id).inserted
+            }
+            let queue = candidates.contains(where: { $0.id == file.id }) ? candidates : [file]
+            playback = try localPlaybackRequest(file, queueFiles: queue)
+        } catch {
+            errorMessage = SafeNetworkError.message(error)
+        }
     }
 
     /// Start a verified byte-range WebDAV stream without importing the file.

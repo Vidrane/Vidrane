@@ -63,7 +63,7 @@ struct PlaylistDetailView: View {
             if let playlist {
                 ForEach(library.files(in: playlist)) { file in
                     Button {
-                        library.play(file)
+                        library.play(file, in: library.files(in: playlist))
                     } label: {
                         Label(file.relativePath, systemImage: file.symbol)
                     }

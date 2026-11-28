@@ -165,7 +165,7 @@ struct LocalView: View {
                             } else {
                                 Button {
                                     if file.kind.playable {
-                                        library.play(file)
+                                        library.play(file, in: sortedFiles)
                                     } else {
                                         infoTarget = file
                                     }
@@ -338,7 +338,7 @@ struct LocalView: View {
     private func fileMenu(_ file: LocalMedia) -> some View {
         if !file.isDirectory && file.kind.playable {
             Button {
-                library.play(file)
+                library.play(file, in: sortedFiles)
             } label: {
                 Label("Воспроизвести", systemImage: "play.fill")
             }

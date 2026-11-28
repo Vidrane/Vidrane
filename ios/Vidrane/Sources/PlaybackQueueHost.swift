@@ -1,0 +1,114 @@
+import SwiftUI
+import UIKit
+
+/// Owns the presentation lifetime independently of a particular decoder
+/// or item. Old callbacks cannot advance a replacement request.
+@MainActor
+final class PlaybackQueueController: ObservableObject {
+    @Published private(set) var current: PlaybackRequest
+    @Published private(set) var order: PlaybackQueueOrder?
+    @Published var errorMessage: String?
+    private let items: [LocalMedia]
+
+    init(request: PlaybackRequest) {
+        current = request
+        items = request.queueFiles
+        if let index = request.queueFiles.firstIndex(where: { $0.url == request.url }) {
+            order = PlaybackQueueOrder(count: request.queueFiles.count, start: index)
+        }
+    }
+
+    func isCurrent(_ id: UUID) -> Bool { current.id == id }
+
+    func move(_ step: PlaybackQueueStep, from id: UUID, library: MediaLibrary) {
+        guard isCurrent(id), var updated = order,
+              let index = updated.advance(step) else { return }
+        do {
+            let next = try library.localPlaybackRequest(items[index])
+            order = updated
+            current = next
+        } catch {
+            errorMessage = SafeNetworkError.message(error)
+        }
+    }
+
+    func setRepeat(_ mode: PlaybackRepeat, from id: UUID) {
+        guard isCurrent(id) else { return }
+        order?.repeatMode = mode
+    }
+
+    func toggleShuffle(from id: UUID) {
+        guard isCurrent(id), var updated = order else { return }
+        _ = updated.setShuffle(!updated.shuffled, permutation: Array(0..<updated.count).shuffled())
+        order = updated
+    }
+}
+
+struct PlaybackQueueHost: View {
+    @StateObject private var queue: PlaybackQueueController
+    @AppStorage("keepScreenOn") private var keepScreenOn = true
+
+    init(request: PlaybackRequest) {
+        _queue = StateObject(wrappedValue: PlaybackQueueController(request: request))
+    }
+
+    var body: some View {
+        PlaybackHostView(request: queue.current, queue: queue)
+            .id(queue.current.id)
+            .onAppear { UIApplication.shared.isIdleTimerDisabled = keepScreenOn }
+            .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+            .alert("Очередь воспроизведения", isPresented: Binding(
+                get: { queue.errorMessage != nil },
+                set: { if !$0 { queue.errorMessage = nil } }
+            )) {
+                Button("OK", role: .cancel) { queue.errorMessage = nil }
+            } message: { Text(queue.errorMessage ?? "") }
+    }
+}
+
+struct PlaybackQueueControls: View {
+    @ObservedObject var queue: PlaybackQueueController
+    @EnvironmentObject private var library: MediaLibrary
+    let requestID: UUID
+    let beforeMove: () -> Void
+
+    var body: some View {
+        if let order = queue.order {
+            Menu {
+                Section("Очередь: \(order.cursor + 1) из \(order.count)") {
+                    Button {
+                        beforeMove()
+                        queue.move(.previous, from: requestID, library: library)
+                    } label: { Label("Предыдущий файл", systemImage: "backward.end.fill") }
+                    .disabled(order.destination(.previous) == nil)
+                    Button {
+                        beforeMove()
+                        queue.move(.next, from: requestID, library: library)
+                    } label: { Label("Следующий файл", systemImage: "forward.end.fill") }
+                    .disabled(order.destination(.next) == nil)
+                }
+                Section("Порядок") {
+                    ForEach(PlaybackRepeat.allCases, id: \.self) { mode in
+                        Button {
+                            queue.setRepeat(mode, from: requestID)
+                        } label: {
+                            if mode == order.repeatMode { Label(mode.title, systemImage: "checkmark") }
+                            else { Text(mode.title) }
+                        }
+                    }
+                    Button {
+                        queue.toggleShuffle(from: requestID)
+                    } label: {
+                        Label(order.shuffled ? "Выключить перемешивание" : "Перемешать",
+                              systemImage: order.shuffled ? "checkmark" : "shuffle")
+                    }
+                    .disabled(order.count < 2)
+                }
+            } label: {
+                Label("\(order.cursor + 1)/\(order.count)", systemImage: "list.bullet")
+                    .font(.caption)
+            }
+            .accessibilityLabel("Очередь воспроизведения")
+        }
+    }
+}
