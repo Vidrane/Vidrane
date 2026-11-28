@@ -1,0 +1,51 @@
+import Foundation
+
+enum PlaybackBackend: Hashable {
+    case native, libmpv
+    var other: Self { self == .native ? .libmpv : .native }
+}
+
+/// In-memory state, independent of the persistent watch-history threshold.
+struct PlaybackHandoff: Equatable {
+    let position: Double
+    let paused: Bool
+    let rate: Double
+
+    init(position: Double, paused: Bool, rate: Double) {
+        self.position = position.isFinite ? max(0, position) : 0
+        self.paused = paused
+        self.rate = rate.isFinite && rate > 0 ? min(2, max(0.5, rate)) : 1
+    }
+
+    func target(duration: Double) -> Double {
+        duration.isFinite && duration > 0 ? min(position, duration) : position
+    }
+}
+
+/// The host owns one route per request. Each replacement invalidates the
+/// preceding generation; only compatible backends can be selected.
+struct PlaybackRoute: Equatable {
+    private(set) var generation = UUID()
+    private(set) var backend: PlaybackBackend
+    private(set) var handoff: PlaybackHandoff?
+    private(set) var automaticFallbackUsed = false
+    let compatible: Set<PlaybackBackend>
+
+    init(backend: PlaybackBackend, compatible: Set<PlaybackBackend>) {
+        precondition(compatible.contains(backend))
+        self.backend = backend
+        self.compatible = compatible
+    }
+
+    mutating func change(from generation: UUID, to target: PlaybackBackend,
+                         snapshot: PlaybackHandoff, automatic: Bool) -> Bool {
+        guard self.generation == generation, target != backend,
+              compatible.contains(target),
+              !automatic || !automaticFallbackUsed else { return false }
+        if automatic { automaticFallbackUsed = true }
+        backend = target
+        handoff = snapshot
+        self.generation = UUID()
+        return true
+    }
+}

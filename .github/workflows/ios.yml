@@ -26,6 +26,8 @@ jobs:
           /tmp/vidrane-path-smoke
           swiftc ios/Vidrane/Sources/OperationState.swift tests/OperationStateSmoke.swift -o /tmp/vidrane-state-smoke
           /tmp/vidrane-state-smoke
+          swiftc ios/Vidrane/Sources/PlaybackRoute.swift tests/PlaybackRouteSmoke.swift -o /tmp/vidrane-route-smoke
+          /tmp/vidrane-route-smoke
       - name: Swift remote transfer and loopback integration
         if: matrix.profile == 'Personal'
         run: |

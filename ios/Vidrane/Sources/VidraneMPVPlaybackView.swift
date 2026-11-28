@@ -22,6 +22,9 @@ private final class MPVEventSink: MPVCoreDelegate {
 final class VidraneMPVSession: ObservableObject {
     let core = MPVCore()
     let request: PlaybackRequest
+    let handoff: PlaybackHandoff?
+    let isCurrent: () -> Bool
+    private var pendingSeek: Double?
 
     @Published private(set) var elapsed: Double = 0
     @Published private(set) var duration: Double = 0
@@ -44,12 +47,14 @@ final class VidraneMPVSession: ObservableObject {
     private var tempSubtitle: URL?
     private let sink = MPVEventSink()
 
-    init(request: PlaybackRequest) {
+    init(request: PlaybackRequest, handoff: PlaybackHandoff?, isCurrent: @escaping () -> Bool) {
         self.request = request
+        self.handoff = handoff
+        self.isCurrent = isCurrent
     }
 
     func prepare() throws {
-        guard !started else { return }
+        guard isCurrent(), !started else { return }
         try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try core.create()
 
@@ -74,7 +79,6 @@ final class VidraneMPVSession: ObservableObject {
             throw error
         }
         started = true
-        UIApplication.shared.isIdleTimerDisabled = UserDefaults.standard.object(forKey: "keepScreenOn") as? Bool ?? true
         lastSaved = Date()
     }
 
@@ -90,21 +94,28 @@ final class VidraneMPVSession: ObservableObject {
         core.playbackSpeed = max(0.5, min(2.0, UserDefaults.standard.double(forKey: "playbackRate") == 0
             ? 1.0 : UserDefaults.standard.double(forKey: "playbackRate")))
         let source = request.url.isFileURL ? request.url.path : request.url.absoluteString
+        if let handoff { core.playbackSpeed = handoff.rate }
         core.loadFile(source)
+        if handoff?.paused == true { core.pause() }
     }
 
     private func handle(_ event: MPVEvent) {
-        guard started else { return }
+        guard started, isCurrent() else { return }
         switch event {
         case .fileLoaded:
             fileReady = true
             reachedEnd = false
             errorMessage = nil
             tracks = core.trackList()
-            if UserDefaults.standard.object(forKey: "resumePlayback") as? Bool ?? true,
-               let checkpoint = WatchHistory.shared.checkpoint(for: request.url) {
-                core.seek(to: checkpoint.seconds)
+            let saved = (UserDefaults.standard.object(forKey: "resumePlayback") as? Bool ?? true)
+                ? WatchHistory.shared.checkpoint(for: request.url) : nil
+            let target = handoff?.target(duration: core.duration ?? 0) ?? saved?.seconds ?? 0
+            if target > 0 {
+                pendingSeek = target
+                elapsed = target
+                core.seek(to: target)
             }
+            if handoff?.paused == true { core.pause() }
             isBuffering = false
         case .endFile(let reason):
             // libmpv's MPV_END_FILE_REASON_ERROR is 4.
@@ -124,10 +135,13 @@ final class VidraneMPVSession: ObservableObject {
     }
 
     func tick() {
-        guard started else { return }
+        guard started, isCurrent() else { return }
         let current = core.timePosition ?? 0
         let length = core.duration ?? 0
-        elapsed = current.isFinite && current >= 0 ? current : 0
+        if let target = pendingSeek, current.isFinite && abs(current - target) < 1.5 {
+            pendingSeek = nil
+        }
+        if pendingSeek == nil, current.isFinite && current >= 0 { elapsed = current }
         duration = length.isFinite && length > 0 ? length : 0
         isPaused = core.isPaused
         // mpv exposes demuxer-cache-state separately. This flag follows
@@ -139,14 +153,16 @@ final class VidraneMPVSession: ObservableObject {
     }
 
     func togglePause() {
+        guard started, isCurrent() else { return }
         core.cyclePause()
         isPaused = core.isPaused
     }
 
     func seek(to seconds: Double) {
-        guard seconds.isFinite else { return }
+        guard started, isCurrent(), seconds.isFinite else { return }
         reachedEnd = false
         let target = max(0, duration > 0 ? min(duration, seconds) : seconds)
+        pendingSeek = target
         core.seek(to: target)
         elapsed = target
     }
@@ -208,13 +224,26 @@ final class VidraneMPVSession: ObservableObject {
     }
 
     private func savePosition() {
-        guard started, operationState.permitsCheckpoint, duration >= 30 else { return }
+        guard started, isCurrent(), pendingSeek == nil,
+              operationState.permitsCheckpoint, duration >= 30 else { return }
         WatchHistory.shared.record(url: request.url, seconds: elapsed, duration: duration)
         lastSaved = Date()
     }
 
+    func snapshot() -> PlaybackHandoff {
+        let saved = (UserDefaults.standard.object(forKey: "resumePlayback") as? Bool ?? true)
+            ? WatchHistory.shared.checkpoint(for: request.url) : nil
+        let position = pendingSeek ?? (fileReady ? elapsed : handoff?.position ?? saved?.seconds ?? 0)
+        return PlaybackHandoff(position: position,
+            paused: fileReady ? isPaused : handoff?.paused ?? false,
+            rate: started ? core.playbackSpeed : handoff?.rate ?? 1)
+    }
+
     func finish() {
-        guard started else { return }
+        guard started else {
+            request.remoteRelay?.stop()
+            return
+        }
         tick()
         savePosition()
         started = false
@@ -222,8 +251,7 @@ final class VidraneMPVSession: ObservableObject {
         core.stop()
         core.destroy()
         request.remoteRelay?.stop()
-        started = false
-        UIApplication.shared.isIdleTimerDisabled = false
+        pendingSeek = nil
         playbackLoaded = false
         fileReady = false
         reachedEnd = false
@@ -278,7 +306,7 @@ private struct MPVRenderSurface: UIViewRepresentable {
 
 struct VidraneMPVPlaybackView: View {
     let request: PlaybackRequest
-    let onUseNative: () -> Void
+    let onUseNative: ((PlaybackHandoff, Bool) -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @StateObject private var session: VidraneMPVSession
@@ -291,10 +319,13 @@ struct VidraneMPVPlaybackView: View {
 
     private let ticker = Timer.publish(every: 0.4, on: .main, in: .common).autoconnect()
 
-    init(request: PlaybackRequest, onUseNative: @escaping () -> Void) {
+    init(request: PlaybackRequest, handoff: PlaybackHandoff?,
+         isCurrent: @escaping () -> Bool, onUseNative: ((PlaybackHandoff, Bool) -> Void)?) {
         self.request = request
         self.onUseNative = onUseNative
-        _session = StateObject(wrappedValue: VidraneMPVSession(request: request))
+        _session = StateObject(wrappedValue: VidraneMPVSession(
+            request: request, handoff: handoff, isCurrent: isCurrent
+        ))
     }
 
     var body: some View {
@@ -302,8 +333,8 @@ struct VidraneMPVPlaybackView: View {
             HStack(spacing: 12) {
                 Text(request.title).lineLimit(1).font(.subheadline.weight(.medium))
                 Spacer()
-                if request.remoteRelay == nil {
-                    Button("Apple / AVFoundation") { onUseNative() }
+                if let onUseNative {
+                    Button("Apple / AVFoundation") { onUseNative(session.snapshot(), false) }
                         .font(.caption)
                 }
                 Button("Готово") { dismiss() }
@@ -351,8 +382,8 @@ struct VidraneMPVPlaybackView: View {
                         Image(systemName: "exclamationmark.triangle")
                         Text("Ошибка libmpv").font(.headline)
                         Text(error).font(.caption).multilineTextAlignment(.center)
-                        if request.remoteRelay == nil {
-                            Button("Попробовать AVFoundation") { onUseNative() }
+                        if let onUseNative {
+                            Button("Попробовать AVFoundation") { onUseNative(session.snapshot(), false) }
                                 .buttonStyle(.borderedProminent)
                         }
                     }
@@ -365,6 +396,9 @@ struct VidraneMPVPlaybackView: View {
         }
         .background(.black)
         .onReceive(ticker) { _ in session.tick() }
+        .onChange(of: session.errorMessage) { error in
+            if error != nil { onUseNative?(session.snapshot(), true) }
+        }
         .onDisappear {
             // The renderer is removed by SwiftUI as part of the same view
             // teardown, so don't destroy mpv while MPVGLView still exists.

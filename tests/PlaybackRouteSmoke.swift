@@ -1,0 +1,24 @@
+import Foundation
+
+@main
+struct PlaybackRouteSmoke {
+    static func main() {
+        let handoff = PlaybackHandoff(position: 2.5, paused: true, rate: 1.5)
+        var route = PlaybackRoute(backend: .native, compatible: [.native, .libmpv])
+        let first = route.generation
+        precondition(route.change(from: first, to: .libmpv, snapshot: handoff, automatic: true))
+        precondition(route.handoff == handoff && route.backend == .libmpv)
+        precondition(!route.change(from: first, to: .native, snapshot: handoff, automatic: false))
+        let next = route.generation
+        precondition(!route.change(from: next, to: .native, snapshot: handoff, automatic: true))
+        precondition(route.change(from: next, to: .native, snapshot: handoff, automatic: false))
+        precondition(route.automaticFallbackUsed)
+        var restricted = PlaybackRoute(backend: .libmpv, compatible: [.libmpv])
+        precondition(!restricted.change(from: restricted.generation, to: .native, snapshot: handoff, automatic: false))
+        precondition(handoff.target(duration: 1) == 1)
+        precondition(handoff.target(duration: .nan) == 2.5)
+        precondition(PlaybackHandoff(position: .nan, paused: false, rate: .infinity).position == 0)
+        precondition(PlaybackHandoff(position: -4, paused: false, rate: .nan).rate == 1)
+        print("Playback route generation, fallback, compatibility and handoff checks passed")
+    }
+}

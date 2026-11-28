@@ -5,7 +5,6 @@ import UniformTypeIdentifiers
 
 struct PlaybackView: View {
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("keepScreenOn") private var keepScreenOn = true
     @AppStorage("playbackRate") private var playbackRate = 1.0
     @AppStorage("playerPresentation") private var playerPresentation = PlayerPresentation.vidrane.rawValue
     @AppStorage("resumePlayback") private var resumePlayback = true
@@ -18,7 +17,9 @@ struct PlaybackView: View {
     @ObservedObject private var watchHistory = WatchHistory.shared
 
     let request: PlaybackRequest
-    let onTryLibmpv: (() -> Void)?
+    let handoff: PlaybackHandoff?
+    let isCurrent: () -> Bool
+    let onTryLibmpv: ((PlaybackHandoff, Bool) -> Void)?
 
     // The same AVPlayer instance is retained when the interface changes,
     // preserving the stream, timestamp and current play/pause state.
@@ -30,6 +31,9 @@ struct PlaybackView: View {
     @State private var scrubbing = false
     @State private var previewTime = 0.0
     @State private var playing = false
+    @State private var desiredPlaying = true
+    @State private var seekGeneration = UUID()
+    @State private var failureReported = false
     @State private var showingControls = true
     @State private var playbackError: String?
     @State private var operationState: OperationState = .loading
@@ -75,7 +79,7 @@ struct PlaybackView: View {
                             .multilineTextAlignment(.center)
                         if let onTryLibmpv {
                             Button("Попробовать libmpv") {
-                                onTryLibmpv()
+                                onTryLibmpv(snapshot(), false)
                             }
                             .buttonStyle(.borderedProminent)
                         }
@@ -114,7 +118,7 @@ struct PlaybackView: View {
             updateProgress()
         }
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { message in
-            guard let ended = message.object as? AVPlayerItem,
+            guard isCurrent(), let ended = message.object as? AVPlayerItem,
                   ended === player.currentItem else { return }
             reachedEnd = true
             operationState = .finished
@@ -181,6 +185,11 @@ struct PlaybackView: View {
                 Image(systemName: "arrow.counterclockwise")
             }
             .accessibilityLabel("Начать сначала")
+
+            if let onTryLibmpv {
+                Button("libmpv") { onTryLibmpv(snapshot(), false) }
+                    .font(.caption)
+            }
 
             Button("Готово") { dismiss() }
                 .foregroundStyle(VidraneStyle.accent)
@@ -453,18 +462,22 @@ struct PlaybackView: View {
             // may have changed while the selection groups are loading.
             let audio = try? await item.asset.loadMediaSelectionGroup(for: .audible)
             let subtitles = try? await item.asset.loadMediaSelectionGroup(for: .legible)
-            guard player.currentItem === item else { return }
+            guard isCurrent(), player.currentItem === item else { return }
             audioGroup = audio
             subtitleGroup = subtitles
         }
     }
 
     private func start() {
+        guard isCurrent(), player.currentItem == nil else { return }
         selectedPresentation = PlayerPresentation(rawValue: playerPresentation) ?? .vidrane
         externalSubtitles.loadSidecar(for: request.url)
         let saved = resumePlayback ? watchHistory.checkpoint(for: request.url) : nil
-        pendingResume = saved?.seconds ?? 0
+        pendingResume = handoff?.position ?? saved?.seconds ?? 0
         pendingDuration = saved?.duration ?? 0
+        desiredPlaying = !(handoff?.paused ?? false)
+        if let handoff { playbackRate = handoff.rate }
+        failureReported = false
         waitingToResume = pendingResume > 0
         seekingToResume = false
         lastCheckpointAt = Date()
@@ -481,23 +494,22 @@ struct PlaybackView: View {
         }
         player.replaceCurrentItem(with: item)
         loadTracks(for: item)
-        player.play()
-        if playbackRate != 1 { player.rate = Float(playbackRate) }
-        UIApplication.shared.isIdleTimerDisabled = keepScreenOn
+        if desiredPlaying { player.playImmediately(atRate: Float(playbackRate)) }
         updateProgress()
     }
 
     private func stop() {
-        saveCheckpoint()
+        if isCurrent() { saveCheckpoint() }
+        seekGeneration = UUID()
+        player.currentItem?.cancelPendingSeeks()
         player.pause()
         player.replaceCurrentItem(with: nil)
         request.webDAVStream?.close()
         request.sftpStream?.close()
-        UIApplication.shared.isIdleTimerDisabled = false
     }
 
     private func saveCheckpoint() {
-        guard !waitingToResume, !seekingToResume, !reachedEnd,
+        guard isCurrent(), !waitingToResume, !seekingToResume, !reachedEnd,
               operationState.permitsCheckpoint,
               let item = player.currentItem, item.status == .readyToPlay else { return }
         watchHistory.record(
@@ -509,7 +521,7 @@ struct PlaybackView: View {
     }
 
     private func updateProgress() {
-        guard let item = player.currentItem else { return }
+        guard isCurrent(), let item = player.currentItem else { return }
         operationState = OperationState.playback(
             loaded: item.status == .readyToPlay,
             buffering: player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
@@ -520,6 +532,10 @@ struct PlaybackView: View {
             playbackError = item.error.map { SafeNetworkError.message($0) }
                 ?? player.error.map { SafeNetworkError.message($0) }
                 ?? "Формат, кодек или источник недоступен системному плееру."
+            if !failureReported {
+                failureReported = true
+                onTryLibmpv?(snapshot(), true)
+            }
             return
         }
 
@@ -528,16 +544,21 @@ struct PlaybackView: View {
         if waitingToResume && !seekingToResume && item.status == .readyToPlay {
             let mediaDuration = item.duration.seconds
             let actualDuration = mediaDuration.isFinite ? mediaDuration : pendingDuration
-            let target = vidrane_resume_position(pendingResume, actualDuration)
+            let target = handoff?.target(duration: actualDuration)
+                ?? vidrane_resume_position(pendingResume, actualDuration)
             waitingToResume = false
             if target > 0 {
                 seekingToResume = true
+                let generation = UUID()
+                seekGeneration = generation
                 player.seek(
                     to: CMTime(seconds: target, preferredTimescale: 600),
                     toleranceBefore: .zero,
                     toleranceAfter: .zero
                 ) { completed in
                     Task { @MainActor in
+                        guard isCurrent(), player.currentItem === item,
+                              seekGeneration == generation else { return }
                         if completed { elapsed = target }
                         seekingToResume = false
                         lastCheckpointAt = Date()
@@ -553,6 +574,9 @@ struct PlaybackView: View {
         let length = item.duration.seconds
         duration = length.isFinite && length > 0 ? length : 0
         playing = player.timeControlStatus == .playing
+        if !waitingToResume && !seekingToResume {
+            desiredPlaying = player.timeControlStatus != .paused
+        }
 
         if !waitingToResume && !seekingToResume &&
             Date().timeIntervalSince(lastCheckpointAt) >= 5 {
@@ -560,12 +584,18 @@ struct PlaybackView: View {
         }
     }
 
+    private func snapshot() -> PlaybackHandoff {
+        let position = waitingToResume || seekingToResume ? pendingResume : elapsed
+        return PlaybackHandoff(position: position, paused: !desiredPlaying, rate: playbackRate)
+    }
+
     private func togglePlaying() {
-        if player.timeControlStatus == .playing {
-            player.pause()
+        guard isCurrent() else { return }
+        desiredPlaying.toggle()
+        if desiredPlaying {
+            player.playImmediately(atRate: Float(playbackRate))
         } else {
-            player.play()
-            player.rate = Float(playbackRate)
+            player.pause()
         }
         updateProgress()
     }
@@ -575,7 +605,11 @@ struct PlaybackView: View {
     }
 
     private func seek(to seconds: Double) {
-        guard seconds.isFinite else { return }
+        guard isCurrent(), seconds.isFinite else { return }
+        seekGeneration = UUID()
+        player.currentItem?.cancelPendingSeeks()
+        waitingToResume = false
+        seekingToResume = false
         reachedEnd = false
         let bounded = max(0, duration > 0 ? min(duration, seconds) : seconds)
         player.seek(to: CMTime(seconds: bounded, preferredTimescale: 600))

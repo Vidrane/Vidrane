@@ -55,7 +55,14 @@ struct PlaybackHostView: View {
     let request: PlaybackRequest
     @AppStorage("decoderPreference") private var storedPreference = DecoderPreference.automatic.rawValue
     @AppStorage("playerPresentation") private var playerPresentation = PlayerPresentation.vidrane.rawValue
-    @State private var overrideLibmpv: Bool?
+    @AppStorage("keepScreenOn") private var keepScreenOn = true
+    @State private var route: PlaybackRoute?
+
+    private var compatible: Set<PlaybackBackend> {
+        if request.remoteRelay != nil { return [.libmpv] }
+        if request.webDAVStream != nil || request.sftpStream != nil { return [.native] }
+        return PlaybackDecoderAvailability.hasLibmpv ? [.native, .libmpv] : [.native]
+    }
 
     private var libmpvSelected: Bool {
         // The authenticated DAV and SFTP streams are AVFoundation
@@ -64,7 +71,6 @@ struct PlaybackHostView: View {
         if request.webDAVStream != nil || request.sftpStream != nil {
             return false
         }
-        if let overrideLibmpv { return overrideLibmpv }
         let pref = DecoderPreference(rawValue: storedPreference) ?? .automatic
         // Apple AVPlayerViewController can only wrap an AVPlayer. Automatic
         // routing respects that UI choice; explicit libmpv remains allowed
@@ -75,24 +81,55 @@ struct PlaybackHostView: View {
         return PlaybackDecoderAvailability.prefersLibmpv(for: request.url, preference: pref)
     }
 
+    private func isCurrent(_ generation: UUID) -> Bool {
+        route?.generation == generation
+    }
+
+    private func change(_ generation: UUID, to target: PlaybackBackend,
+                        snapshot: PlaybackHandoff, automatic: Bool) {
+        if automatic && storedPreference != DecoderPreference.automatic.rawValue { return }
+        guard var updated = route,
+              updated.change(from: generation, to: target,
+                snapshot: snapshot, automatic: automatic) else { return }
+        route = updated
+    }
+
     var body: some View {
         Group {
-            #if canImport(MPVKit)
-            if libmpvSelected {
-                VidraneMPVPlaybackView(request: request) {
-                    overrideLibmpv = false
+            if let current = route {
+                Group {
+                    if current.backend == .libmpv {
+                        #if canImport(MPVKit)
+                        VidraneMPVPlaybackView(
+                            request: request, handoff: current.handoff,
+                            isCurrent: { isCurrent(current.generation) },
+                            onUseNative: compatible.contains(.native) ? { snapshot, automatic in
+                                change(current.generation, to: .native, snapshot: snapshot, automatic: automatic)
+                            } : nil
+                        )
+                        #endif
+                    } else {
+                        PlaybackView(
+                            request: request, handoff: current.handoff,
+                            isCurrent: { isCurrent(current.generation) },
+                            onTryLibmpv: compatible.contains(.libmpv) ? { snapshot, automatic in
+                                change(current.generation, to: .libmpv, snapshot: snapshot, automatic: automatic)
+                            } : nil
+                        )
+                    }
                 }
+                .id(current.generation)
             } else {
-                PlaybackView(
-                    request: request,
-                    onTryLibmpv: request.webDAVStream == nil &&
-                        request.sftpStream == nil && request.remoteRelay == nil
-                        ? { overrideLibmpv = true } : nil
-                )
+                ProgressView()
             }
-            #else
-            PlaybackView(request: request, onTryLibmpv: nil)
-            #endif
         }
+        .onAppear {
+            if route == nil {
+                route = PlaybackRoute(backend: libmpvSelected ? .libmpv : .native,
+                                      compatible: compatible)
+            }
+            UIApplication.shared.isIdleTimerDisabled = keepScreenOn
+        }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
     }
 }
