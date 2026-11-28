@@ -2,24 +2,6 @@ import Foundation
 import Security
 import SwiftUI
 
-enum DownloadStatus: String, Codable {
-    case waiting
-    case running
-    case finished
-    case failed
-    case cancelled
-
-    var description: String {
-        switch self {
-        case .waiting: return "В очереди / восстановление"
-        case .running: return "Скачивание"
-        case .finished: return "Готово"
-        case .failed: return "Ошибка"
-        case .cancelled: return "Отменено"
-        }
-    }
-}
-
 struct DownloadRecord: Identifiable, Codable {
     let id: UUID
     let name: String
@@ -217,7 +199,7 @@ final class TransferCenter: ObservableObject {
 
     func cancel(_ id: UUID) {
         guard let row = index(id),
-              records[row].status == .running || records[row].status == .waiting
+              records[row].status.permits(.cancelled)
         else { return }
         records[row].status = .cancelled
         journal[id]?.record = records[row]
@@ -227,7 +209,7 @@ final class TransferCenter: ObservableObject {
 
     func retry(_ id: UUID) {
         guard let row = index(id),
-              records[row].status == .failed || records[row].status == .cancelled
+              records[row].status.permits(.waiting)
         else { return }
         records[row].status = .waiting
         records[row].error = nil
@@ -260,7 +242,7 @@ final class TransferCenter: ObservableObject {
         guard mediaLibrary != nil else { return }
         let active = work.values.count
         guard active < 2 else { return }
-        for row in records where row.status == .waiting {
+        for row in records where row.status.permits(.running) {
             if work.count >= 2 { break }
             let id = row.id
             guard work[id] == nil, journal[id] != nil else { continue }
@@ -302,7 +284,7 @@ final class TransferCenter: ObservableObject {
             }
             try Task.checkCancellation()
             guard generations[id] == generation,
-                  let row = index(id), records[row].status == .running,
+                  let row = index(id), records[row].status.permits(.finished),
                   let library = mediaLibrary else { throw CancellationError() }
 
             let item = try library.importRemoteFile(

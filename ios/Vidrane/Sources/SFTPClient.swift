@@ -250,7 +250,7 @@ final class SFTPReadHandle {
 
     func read(offset: Int64, count: Int) async throws -> Data {
         guard offset >= 0, offset < size, count > 0,
-              count <= 64 * 1024, Int64(count) <= size - offset else {
+              count <= 128 * 1024, Int64(count) <= size - offset else {
             throw SFTPError.invalidPath
         }
         var output = Data()

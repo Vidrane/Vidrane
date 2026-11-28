@@ -32,6 +32,13 @@ final class VidraneMPVSession: ObservableObject {
 
     private var started = false
     private var playbackLoaded = false
+    private var fileReady = false
+    private var reachedEnd = false
+
+    var operationState: OperationState {
+        OperationState.playback(loaded: fileReady, buffering: isBuffering,
+            failed: errorMessage != nil, ended: reachedEnd)
+    }
     private var lastSaved = Date.distantPast
     private var tempSubtitle: URL?
     private let sink = MPVEventSink()
@@ -88,6 +95,8 @@ final class VidraneMPVSession: ObservableObject {
     private func handle(_ event: MPVEvent) {
         switch event {
         case .fileLoaded:
+            fileReady = true
+            reachedEnd = false
             errorMessage = nil
             tracks = core.trackList()
             if UserDefaults.standard.object(forKey: "resumePlayback") as? Bool ?? true,
@@ -100,6 +109,7 @@ final class VidraneMPVSession: ObservableObject {
             if reason == 4 {
                 errorMessage = "libmpv не смог открыть или декодировать этот файл."
             } else if reason == 0 {
+                reachedEnd = true
                 WatchHistory.shared.remove(url: request.url)
             }
         case .shutdown:
@@ -132,6 +142,8 @@ final class VidraneMPVSession: ObservableObject {
     }
 
     func seek(to seconds: Double) {
+        guard seconds.isFinite else { return }
+        reachedEnd = false
         let target = max(0, duration > 0 ? min(duration, seconds) : seconds)
         core.seek(to: target)
         elapsed = target
@@ -211,6 +223,8 @@ final class VidraneMPVSession: ObservableObject {
         started = false
         UIApplication.shared.isIdleTimerDisabled = false
         playbackLoaded = false
+        fileReady = false
+        reachedEnd = false
         sink.receive = nil
         if let tempSubtitle {
             try? FileManager.default.removeItem(at: tempSubtitle)
@@ -320,7 +334,7 @@ struct VidraneMPVPlaybackView: View {
                         )
                 }
 
-                if session.isBuffering {
+                if session.operationState.showsProgress {
                     ProgressView()
                         .tint(.white)
                 }
@@ -335,8 +349,10 @@ struct VidraneMPVPlaybackView: View {
                         Image(systemName: "exclamationmark.triangle")
                         Text("Ошибка libmpv").font(.headline)
                         Text(error).font(.caption).multilineTextAlignment(.center)
-                        Button("Попробовать AVFoundation") { onUseNative() }
-                            .buttonStyle(.borderedProminent)
+                        if request.remoteRelay == nil {
+                            Button("Попробовать AVFoundation") { onUseNative() }
+                                .buttonStyle(.borderedProminent)
+                        }
                     }
                     .padding(20)
                     .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))

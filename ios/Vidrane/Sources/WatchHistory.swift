@@ -107,7 +107,7 @@ final class WatchHistory: ObservableObject {
             let encoded = try JSONEncoder().encode(checkpoints)
             try encoded.write(to: fileURL, options: [.atomic])
         } catch {
-            NSLog("Vidrane: could not save local watch history: %@", String(describing: error))
+            NSLog("Vidrane: could not save local watch history.")
         }
     }
 }

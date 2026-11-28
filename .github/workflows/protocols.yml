@@ -67,3 +67,26 @@ jobs:
           done
           test -s "$fixture/tls-port"
           "$RUNNER_TEMP/vidrane-tls-smoke" "https://127.0.0.1:$(cat "$fixture/tls-port")/"
+  smb:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Samba
+        run: brew install samba
+      - name: Build real SMB adapter test
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/vidrane-smb"
+          mkdir -p "$work/Sources"
+          cp tests/protocols/SMBPackage.swift "$work/Package.swift"
+          cp tests/protocols/SMBIntegration.swift "$work/Sources/"
+          cp ios/Vidrane/Sources/{SMBClient,SMBStore,SMBErrorPolicy}.swift "$work/Sources/"
+          swift build --package-path "$work"
+      - name: Test SMB3 with mandatory encryption
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/vidrane-smb-fixture"
+          trap 'if test -s "$fixture/pid/smbd.pid"; then sudo kill "$(sudo cat "$fixture/pid/smbd.pid")" || true; fi' EXIT
+          bash tests/protocols/smb_fixture.sh "$fixture" 14445
+          swift run --skip-build --package-path "$RUNNER_TEMP/vidrane-smb" SMBIntegration "$(id -un)" 14445

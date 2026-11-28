@@ -32,6 +32,8 @@ struct PlaybackView: View {
     @State private var playing = false
     @State private var showingControls = true
     @State private var playbackError: String?
+    @State private var operationState: OperationState = .loading
+    @State private var reachedEnd = false
     @State private var pendingResume = 0.0
     @State private var pendingDuration = 0.0
     @State private var waitingToResume = false
@@ -56,6 +58,9 @@ struct PlaybackView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay {
+                if operationState.showsProgress {
+                    ProgressView().tint(.white)
+                }
                 if let playbackError {
                     VStack(spacing: 12) {
                         Image(systemName: "exclamationmark.triangle")
@@ -111,6 +116,8 @@ struct PlaybackView: View {
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { message in
             guard let ended = message.object as? AVPlayerItem,
                   ended === player.currentItem else { return }
+            reachedEnd = true
+            operationState = .finished
             watchHistory.remove(url: request.url)
         }
         .onDisappear(perform: stop)
@@ -462,6 +469,8 @@ struct PlaybackView: View {
         seekingToResume = false
         lastCheckpointAt = Date()
         playbackError = nil
+        reachedEnd = false
+        operationState = .loading
         let item: AVPlayerItem
         if let stream = request.webDAVStream {
             item = AVPlayerItem(asset: stream.asset)
@@ -500,7 +509,13 @@ struct PlaybackView: View {
 
     private func updateProgress() {
         guard let item = player.currentItem else { return }
-        if item.status == .failed || player.status == .failed {
+        operationState = OperationState.playback(
+            loaded: item.status == .readyToPlay,
+            buffering: player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
+            failed: item.status == .failed || player.status == .failed,
+            ended: reachedEnd
+        )
+        if operationState == .failed {
             playbackError = item.error.map { SafeNetworkError.message($0) }
                 ?? player.error.map { SafeNetworkError.message($0) }
                 ?? "Формат, кодек или источник недоступен системному плееру."
@@ -559,6 +574,8 @@ struct PlaybackView: View {
     }
 
     private func seek(to seconds: Double) {
+        guard seconds.isFinite else { return }
+        reachedEnd = false
         let bounded = max(0, duration > 0 ? min(duration, seconds) : seconds)
         player.seek(to: CMTime(seconds: bounded, preferredTimescale: 600))
         elapsed = bounded

@@ -24,6 +24,8 @@ jobs:
         run: |
           swiftc ios/Vidrane/Sources/ManagedMediaPath.swift tests/ManagedMediaPathSmoke.swift -o /tmp/vidrane-path-smoke
           /tmp/vidrane-path-smoke
+          swiftc ios/Vidrane/Sources/OperationState.swift tests/OperationStateSmoke.swift -o /tmp/vidrane-state-smoke
+          /tmp/vidrane-state-smoke
       - name: Swift remote transfer and loopback integration
         if: matrix.profile == 'Personal'
         run: |
