@@ -1,0 +1,69 @@
+name: Network protocol integration
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+concurrency:
+  group: protocols-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  sftp:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build real SFTP adapter test
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/vidrane-protocols"
+          mkdir -p "$work/Sources"
+          cp tests/protocols/Package.swift "$work/"
+          cp tests/protocols/SFTPIntegration.swift "$work/Sources/"
+          cp ios/Vidrane/Sources/{SFTPClient,SFTPStore,SFTPErrorPolicy}.swift "$work/Sources/"
+          swift build --package-path "$work"
+      - name: Test actual loopback SSH/SFTP and pinned host keys
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/vidrane-protocol-venv"
+          source "$RUNNER_TEMP/vidrane-protocol-venv/bin/activate"
+          python -m pip install 'paramiko==3.5.1'
+          fixture="$RUNNER_TEMP/vidrane-sftp-fixture"
+          mkdir -p "$fixture"
+          python tests/protocols/fixture_server.py "$fixture" > "$fixture/server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in {1..100}; do
+            if test -s "$fixture/port"; then break; fi
+            kill -0 "$pid"
+            sleep 0.2
+          done
+          test -s "$fixture/port"
+          swift run --skip-build --package-path "$RUNNER_TEMP/vidrane-protocols" SFTPIntegration "$fixture"
+  tls:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build real WebDAV TLS test
+        run: |
+          cargo build --release -p vidrane-ffi
+          swiftc -import-objc-header ios/Vidrane/Sources/VidraneBridge.h \
+            ios/Vidrane/Sources/WebDAVClient.swift tests/protocols/TLSRejectSmoke.swift \
+            -L target/release -lvidrane_ffi -liconv -o "$RUNNER_TEMP/vidrane-tls-smoke"
+      - name: Verify untrusted server certificate is rejected
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/vidrane-tls-fixture"
+          mkdir -p "$fixture"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' \
+            -addext 'subjectAltName=IP:127.0.0.1' -keyout "$fixture/key.pem" -out "$fixture/cert.pem"
+          python3 tests/protocols/tls_fixture.py "$fixture" &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for attempt in {1..100}; do
+            if test -s "$fixture/tls-port"; then break; fi
+            kill -0 "$pid"
+            sleep 0.2
+          done
+          test -s "$fixture/tls-port"
+          "$RUNNER_TEMP/vidrane-tls-smoke" "https://127.0.0.1:$(cat "$fixture/tls-port")/"

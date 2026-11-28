@@ -90,6 +90,11 @@ final class TransferCenter: ObservableObject {
         if let bytes = try? Data(contentsOf: journalFile),
            let recovered = try? JSONDecoder().decode([TransferJournalEntry].self, from: bytes) {
             for var item in recovered {
+                // Older versions persisted arbitrary transport descriptions.
+                // Discard them rather than exposing signed URLs after upgrade.
+                if item.record.error != nil {
+                    item.record.error = "Предыдущая передача не завершилась. Повторите попытку."
+                }
                 if item.record.status == .running {
                     item.record.status = .waiting
                     item.autoPlay = false
