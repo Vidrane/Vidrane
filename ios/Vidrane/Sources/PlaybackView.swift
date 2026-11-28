@@ -32,7 +32,8 @@ struct PlaybackView: View {
     @State private var previewTime = 0.0
     @State private var playing = false
     @State private var desiredPlaying = true
-    @State private var seekGeneration = UUID()
+    @State private var seekState = PlaybackSeek()
+    @State private var seekError: String?
     @State private var failureReported = false
     @State private var showingControls = true
     @State private var playbackError: String?
@@ -125,6 +126,11 @@ struct PlaybackView: View {
             watchHistory.remove(url: request.url)
         }
         .onDisappear(perform: stop)
+        .alert("Перемотка", isPresented: Binding(
+            get: { seekError != nil }, set: { if !$0 { seekError = nil } }
+        )) {
+            Button("OK", role: .cancel) { seekError = nil }
+        } message: { Text(seekError ?? "") }
         .fileImporter(
             isPresented: $importingExternalSubtitles,
             allowedContentTypes: [.item]
@@ -500,7 +506,7 @@ struct PlaybackView: View {
 
     private func stop() {
         if isCurrent() { saveCheckpoint() }
-        seekGeneration = UUID()
+        seekState.cancel()
         player.currentItem?.cancelPendingSeeks()
         player.pause()
         player.replaceCurrentItem(with: nil)
@@ -509,7 +515,7 @@ struct PlaybackView: View {
     }
 
     private func saveCheckpoint() {
-        guard isCurrent(), !waitingToResume, !seekingToResume, !reachedEnd,
+        guard isCurrent(), seekState.permitsCheckpoint, !waitingToResume, !seekingToResume, !reachedEnd,
               operationState.permitsCheckpoint,
               let item = player.currentItem, item.status == .readyToPlay else { return }
         watchHistory.record(
@@ -522,6 +528,13 @@ struct PlaybackView: View {
 
     private func updateProgress() {
         guard isCurrent(), let item = player.currentItem else { return }
+        if let pending = seekState.pending,
+           ProcessInfo.processInfo.systemUptime - pending.began >= 15 {
+            _ = seekState.complete(pending.id, succeeded: false)
+            item.cancelPendingSeeks()
+            seekingToResume = false
+            seekError = "Превышено время ожидания перемотки."
+        }
         operationState = OperationState.playback(
             loaded: item.status == .readyToPlay,
             buffering: player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
@@ -548,27 +561,12 @@ struct PlaybackView: View {
                 ?? vidrane_resume_position(pendingResume, actualDuration)
             waitingToResume = false
             if target > 0 {
-                seekingToResume = true
-                let generation = UUID()
-                seekGeneration = generation
-                player.seek(
-                    to: CMTime(seconds: target, preferredTimescale: 600),
-                    toleranceBefore: .zero,
-                    toleranceAfter: .zero
-                ) { completed in
-                    Task { @MainActor in
-                        guard isCurrent(), player.currentItem === item,
-                              seekGeneration == generation else { return }
-                        if completed { elapsed = target }
-                        seekingToResume = false
-                        lastCheckpointAt = Date()
-                    }
-                }
+                issueSeek(target, item: item)
             }
         }
 
         let current = player.currentTime().seconds
-        if current.isFinite && current >= 0 && !scrubbing && !seekingToResume {
+        if current.isFinite && current >= 0 && !scrubbing && seekState.pending == nil {
             elapsed = current
         }
         let length = item.duration.seconds
@@ -585,7 +583,7 @@ struct PlaybackView: View {
     }
 
     private func snapshot() -> PlaybackHandoff {
-        let position = waitingToResume || seekingToResume ? pendingResume : elapsed
+        let position = seekState.pending?.target ?? (waitingToResume ? pendingResume : elapsed)
         return PlaybackHandoff(position: position, paused: !desiredPlaying, rate: playbackRate)
     }
 
@@ -605,17 +603,33 @@ struct PlaybackView: View {
     }
 
     private func seek(to seconds: Double) {
-        guard isCurrent(), seconds.isFinite else { return }
-        seekGeneration = UUID()
-        player.currentItem?.cancelPendingSeeks()
+        guard isCurrent(), let item = player.currentItem, item.status == .readyToPlay else { return }
         waitingToResume = false
-        seekingToResume = false
         reachedEnd = false
-        let bounded = max(0, duration > 0 ? min(duration, seconds) : seconds)
-        player.seek(to: CMTime(seconds: bounded, preferredTimescale: 600))
-        elapsed = bounded
-        if bounded < 5 {
-            watchHistory.remove(url: request.url)
+        issueSeek(seconds, item: item)
+    }
+
+    private func issueSeek(_ seconds: Double, item: AVPlayerItem) {
+        guard let pending = seekState.begin(seconds, duration: item.duration.seconds,
+            now: ProcessInfo.processInfo.systemUptime) else { return }
+        seekError = nil
+        seekingToResume = true
+        elapsed = pending.target
+        item.cancelPendingSeeks()
+        player.seek(to: CMTime(seconds: pending.target, preferredTimescale: 600),
+                    toleranceBefore: .zero, toleranceAfter: .zero) { completed in
+            Task { @MainActor in
+                guard isCurrent(), player.currentItem === item,
+                      seekState.complete(pending.id, succeeded: completed) else { return }
+                seekingToResume = false
+                lastCheckpointAt = Date()
+                let actual = player.currentTime().seconds
+                if actual.isFinite && actual >= 0 { elapsed = actual }
+                if completed && pending.target < 5 {
+                    watchHistory.remove(url: request.url)
+                }
+                if !completed { seekError = "Не удалось завершить перемотку." }
+            }
         }
     }
 

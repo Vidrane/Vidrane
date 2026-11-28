@@ -24,7 +24,8 @@ final class VidraneMPVSession: ObservableObject {
     let request: PlaybackRequest
     let handoff: PlaybackHandoff?
     let isCurrent: () -> Bool
-    private var pendingSeek: Double?
+    private var seekState = PlaybackSeek()
+    @Published var seekError: String?
 
     @Published private(set) var elapsed: Double = 0
     @Published private(set) var duration: Double = 0
@@ -111,9 +112,7 @@ final class VidraneMPVSession: ObservableObject {
                 ? WatchHistory.shared.checkpoint(for: request.url) : nil
             let target = handoff?.target(duration: core.duration ?? 0) ?? saved?.seconds ?? 0
             if target > 0 {
-                pendingSeek = target
-                elapsed = target
-                core.seek(to: target)
+                seek(to: target)
             }
             if handoff?.paused == true { core.pause() }
             isBuffering = false
@@ -136,12 +135,17 @@ final class VidraneMPVSession: ObservableObject {
 
     func tick() {
         guard started, isCurrent() else { return }
-        let current = core.timePosition ?? 0
+        let position = core.timePosition
         let length = core.duration ?? 0
-        if let target = pendingSeek, current.isFinite && abs(current - target) < 1.5 {
-            pendingSeek = nil
+        let wasPending = seekState.pending != nil
+        seekState.observe(position: position, seeking: core.getPropertyBool("seeking"),
+                          now: ProcessInfo.processInfo.systemUptime)
+        if wasPending && seekState.pending == nil {
+            if seekState.failed { seekError = "Превышено время ожидания перемотки." }
+            else if let position, position < 5 { WatchHistory.shared.remove(url: request.url) }
+            lastSaved = Date()
         }
-        if pendingSeek == nil, current.isFinite && current >= 0 { elapsed = current }
+        if seekState.pending == nil, let position, position.isFinite && position >= 0 { elapsed = position }
         duration = length.isFinite && length > 0 ? length : 0
         isPaused = core.isPaused
         // mpv exposes demuxer-cache-state separately. This flag follows
@@ -159,12 +163,13 @@ final class VidraneMPVSession: ObservableObject {
     }
 
     func seek(to seconds: Double) {
-        guard started, isCurrent(), seconds.isFinite else { return }
+        guard started, isCurrent(), fileReady,
+              let pending = seekState.begin(seconds, duration: core.duration ?? duration,
+                now: ProcessInfo.processInfo.systemUptime) else { return }
         reachedEnd = false
-        let target = max(0, duration > 0 ? min(duration, seconds) : seconds)
-        pendingSeek = target
-        core.seek(to: target)
-        elapsed = target
+        seekError = nil
+        core.seek(to: pending.target)
+        elapsed = pending.target
     }
 
     func skip(_ seconds: Double) {
@@ -224,7 +229,7 @@ final class VidraneMPVSession: ObservableObject {
     }
 
     private func savePosition() {
-        guard started, isCurrent(), pendingSeek == nil,
+        guard started, isCurrent(), seekState.permitsCheckpoint,
               operationState.permitsCheckpoint, duration >= 30 else { return }
         WatchHistory.shared.record(url: request.url, seconds: elapsed, duration: duration)
         lastSaved = Date()
@@ -233,7 +238,7 @@ final class VidraneMPVSession: ObservableObject {
     func snapshot() -> PlaybackHandoff {
         let saved = (UserDefaults.standard.object(forKey: "resumePlayback") as? Bool ?? true)
             ? WatchHistory.shared.checkpoint(for: request.url) : nil
-        let position = pendingSeek ?? (fileReady ? elapsed : handoff?.position ?? saved?.seconds ?? 0)
+        let position = seekState.pending?.target ?? (fileReady ? elapsed : handoff?.position ?? saved?.seconds ?? 0)
         return PlaybackHandoff(position: position,
             paused: fileReady ? isPaused : handoff?.paused ?? false,
             rate: started ? core.playbackSpeed : handoff?.rate ?? 1)
@@ -251,7 +256,7 @@ final class VidraneMPVSession: ObservableObject {
         core.stop()
         core.destroy()
         request.remoteRelay?.stop()
-        pendingSeek = nil
+        seekState.cancel()
         playbackLoaded = false
         fileReady = false
         reachedEnd = false
@@ -396,6 +401,11 @@ struct VidraneMPVPlaybackView: View {
         }
         .background(.black)
         .onReceive(ticker) { _ in session.tick() }
+        .alert("Перемотка", isPresented: Binding(
+            get: { session.seekError != nil }, set: { if !$0 { session.seekError = nil } }
+        )) {
+            Button("OK", role: .cancel) { session.seekError = nil }
+        } message: { Text(session.seekError ?? "") }
         .onChange(of: session.errorMessage) { error in
             if error != nil { onUseNative?(session.snapshot(), true) }
         }

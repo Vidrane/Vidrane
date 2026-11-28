@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // libmpv is mandatory in both main iOS signing configurations. This must
 // be a build failure, not a silent fallback that ships AVFoundation-only.
@@ -81,6 +82,26 @@ struct PlaybackHostView: View {
         return PlaybackDecoderAvailability.prefersLibmpv(for: request.url, preference: pref)
     }
 
+    private func resolveRoute() async {
+        guard route == nil else { return }
+        let available = compatible
+        var backend: PlaybackBackend = libmpvSelected ? .libmpv : .native
+        // Probe local files only. Authenticated resource-loader streams and
+        // relays must not be opened twice or handed to an incompatible engine.
+        if available.count == 2, request.url.isFileURL,
+           storedPreference == DecoderPreference.automatic.rawValue {
+            let result = await NativeMediaProbe.inspectLocal(request.url)
+            guard !Task.isCancelled else { return }
+            switch result {
+            case .playable: backend = .native
+            case .unsupported: backend = .libmpv
+            case .unknown: break
+            }
+        }
+        guard !Task.isCancelled, route == nil else { return }
+        route = PlaybackRoute(backend: backend, compatible: available)
+    }
+
     private func isCurrent(_ generation: UUID) -> Bool {
         route?.generation == generation
     }
@@ -123,11 +144,8 @@ struct PlaybackHostView: View {
                 ProgressView()
             }
         }
+        .task(id: request.id) { await resolveRoute() }
         .onAppear {
-            if route == nil {
-                route = PlaybackRoute(backend: libmpvSelected ? .libmpv : .native,
-                                      compatible: compatible)
-            }
             UIApplication.shared.isIdleTimerDisabled = keepScreenOn
         }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }

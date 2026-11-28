@@ -28,6 +28,25 @@ jobs:
           /tmp/vidrane-state-smoke
           swiftc ios/Vidrane/Sources/PlaybackRoute.swift tests/PlaybackRouteSmoke.swift -o /tmp/vidrane-route-smoke
           /tmp/vidrane-route-smoke
+          swiftc ios/Vidrane/Sources/PlaybackSeek.swift tests/PlaybackSeekSmoke.swift -o /tmp/vidrane-seek-smoke
+          /tmp/vidrane-seek-smoke
+      - name: AVFoundation asset compatibility smoke
+        if: matrix.profile == 'Personal'
+        run: |
+          mkdir -p "$RUNNER_TEMP/native-fixtures"
+          python3 - "$RUNNER_TEMP/native-fixtures" <<'PY'
+          import pathlib, sys, wave
+          root = pathlib.Path(sys.argv[1])
+          with wave.open(str(root / "native.wav"), "wb") as f:
+              f.setnchannels(1)
+              f.setsampwidth(2)
+              f.setframerate(44100)
+              f.writeframes(b"\x00\x00" * 44100)
+          (root / "corrupt.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42")
+          (root / "misleading.mp4").write_bytes(b"this is not media")
+          PY
+          swiftc ios/Vidrane/Sources/NativeMediaProbe.swift tests/NativeMediaProbeSmoke.swift -o /tmp/vidrane-native-probe
+          /tmp/vidrane-native-probe "$RUNNER_TEMP/native-fixtures"
       - name: Swift remote transfer and loopback integration
         if: matrix.profile == 'Personal'
         run: |
