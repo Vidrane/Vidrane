@@ -35,6 +35,8 @@ struct PlaybackView: View {
     @State private var seekState = PlaybackSeek()
     @State private var seekError: String?
     @State private var failureReported = false
+    @State private var initialResume = false
+    @State private var trackRevision = 0
     @State private var showingControls = true
     @State private var playbackError: String?
     @State private var operationState: OperationState = .loading
@@ -352,20 +354,29 @@ struct PlaybackView: View {
         }
     }
 
+    private func track(_ option: AVMediaSelectionOption, index: Int,
+                       kind: PlaybackTrackKind, group: AVMediaSelectionGroup) -> PlaybackTrack {
+        PlaybackTrack(kind: kind, backendID: String(index), name: option.displayName,
+                      language: option.extendedLanguageTag, codec: nil,
+                      selected: player.currentItem?.currentMediaSelection.selectedMediaOption(in: group) === option)
+    }
+
     @ViewBuilder
     private var mediaTracksMenu: some View {
+        let _ = trackRevision
         Menu {
             Section("Аудиодорожка") {
                 if let group = audioGroup {
                     ForEach(group.options.indices, id: \.self) { index in
                         let option = group.options[index]
+                        let row = track(option, index: index, kind: .audio, group: group)
                         Button {
                             selectTrack(option, in: group)
                         } label: {
-                            if player.currentItem?.currentMediaSelection.selectedMediaOption(in: group) === option {
-                                Label(option.displayName, systemImage: "checkmark")
+                            if row.selected {
+                                Label(row.title, systemImage: "checkmark")
                             } else {
-                                Text(option.displayName)
+                                Text(row.title)
                             }
                         }
                     }
@@ -386,13 +397,14 @@ struct PlaybackView: View {
                     }
                     ForEach(group.options.indices, id: \.self) { index in
                         let option = group.options[index]
+                        let row = track(option, index: index, kind: .subtitle, group: group)
                         Button {
                             selectTrack(option, in: group)
                         } label: {
-                            if player.currentItem?.currentMediaSelection.selectedMediaOption(in: group) === option {
-                                Label(option.displayName, systemImage: "checkmark")
+                            if row.selected {
+                                Label(row.title, systemImage: "checkmark")
                             } else {
-                                Text(option.displayName)
+                                Text(row.title)
                             }
                         }
                     }
@@ -455,6 +467,7 @@ struct PlaybackView: View {
         // for this playback session only.
         player.appliesMediaSelectionCriteriaAutomatically = false
         player.currentItem?.select(option, in: group)
+        trackRevision += 1
         if group === subtitleGroup && option != nil {
             externalSubtitles.enabled = false
         }
@@ -485,6 +498,7 @@ struct PlaybackView: View {
         if let handoff { playbackRate = handoff.rate }
         failureReported = false
         waitingToResume = pendingResume > 0
+        initialResume = waitingToResume
         seekingToResume = false
         lastCheckpointAt = Date()
         playbackError = nil
@@ -500,7 +514,7 @@ struct PlaybackView: View {
         }
         player.replaceCurrentItem(with: item)
         loadTracks(for: item)
-        if desiredPlaying { player.playImmediately(atRate: Float(playbackRate)) }
+        if desiredPlaying && !initialResume { player.playImmediately(atRate: Float(playbackRate)) }
         updateProgress()
     }
 
@@ -533,6 +547,8 @@ struct PlaybackView: View {
             _ = seekState.complete(pending.id, succeeded: false)
             item.cancelPendingSeeks()
             seekingToResume = false
+            initialResume = false
+            desiredPlaying = player.timeControlStatus != .paused
             seekError = "Превышено время ожидания перемотки."
         }
         operationState = OperationState.playback(
@@ -562,6 +578,9 @@ struct PlaybackView: View {
             waitingToResume = false
             if target > 0 {
                 issueSeek(target, item: item)
+            } else {
+                initialResume = false
+                if desiredPlaying { player.playImmediately(atRate: Float(playbackRate)) }
             }
         }
 
@@ -590,6 +609,7 @@ struct PlaybackView: View {
     private func togglePlaying() {
         guard isCurrent() else { return }
         desiredPlaying.toggle()
+        if initialResume { return }
         if desiredPlaying {
             player.playImmediately(atRate: Float(playbackRate))
         } else {
@@ -627,6 +647,12 @@ struct PlaybackView: View {
                 if actual.isFinite && actual >= 0 { elapsed = actual }
                 if completed && pending.target < 5 {
                     watchHistory.remove(url: request.url)
+                }
+                if initialResume {
+                    initialResume = false
+                    if completed && desiredPlaying {
+                        player.playImmediately(atRate: Float(playbackRate))
+                    }
                 }
                 if !completed { seekError = "Не удалось завершить перемотку." }
             }

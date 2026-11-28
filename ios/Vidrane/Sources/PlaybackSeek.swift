@@ -9,6 +9,7 @@ struct PlaybackSeek {
         let target: Double
         let began: TimeInterval
         var sawSeeking = false
+        var sawRestart = false
     }
 
     private(set) var pending: Pending?
@@ -30,14 +31,22 @@ struct PlaybackSeek {
         return true
     }
 
+    mutating func markSeeking() {
+        pending?.sawSeeking = true
+    }
+
+    mutating func markRestart() {
+        if pending?.sawSeeking == true { pending?.sawRestart = true }
+    }
+
     mutating func observe(position: Double?, seeking: Bool?, now: TimeInterval) {
         guard var item = pending else { return }
         if seeking == true {
             item.sawSeeking = true
             pending = item
         }
-        if seeking == false, let position, position.isFinite,
-           abs(position - item.target) <= 1.5 {
+        if seeking == false, item.sawSeeking || item.sawRestart,
+           let position, position.isFinite, abs(position - item.target) <= 1.5 {
             _ = complete(item.id, succeeded: true)
         } else if now - item.began >= 15 {
             _ = complete(item.id, succeeded: false)

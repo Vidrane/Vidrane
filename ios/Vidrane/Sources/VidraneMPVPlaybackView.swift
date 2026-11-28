@@ -25,6 +25,9 @@ final class VidraneMPVSession: ObservableObject {
     let handoff: PlaybackHandoff?
     let isCurrent: () -> Bool
     private var seekState = PlaybackSeek()
+    private var initialTarget = 0.0
+    private var initialResume = false
+    private var desiredPaused = false
     @Published var seekError: String?
 
     @Published private(set) var elapsed: Double = 0
@@ -96,8 +99,13 @@ final class VidraneMPVSession: ObservableObject {
             ? 1.0 : UserDefaults.standard.double(forKey: "playbackRate")))
         let source = request.url.isFileURL ? request.url.path : request.url.absoluteString
         if let handoff { core.playbackSpeed = handoff.rate }
+        let saved = (UserDefaults.standard.object(forKey: "resumePlayback") as? Bool ?? true)
+            ? WatchHistory.shared.checkpoint(for: request.url) : nil
+        initialTarget = handoff?.position ?? saved?.seconds ?? 0
+        initialResume = initialTarget > 0
+        desiredPaused = handoff?.paused ?? false
+        if initialResume || desiredPaused { core.pause() }
         core.loadFile(source)
-        if handoff?.paused == true { core.pause() }
     }
 
     private func handle(_ event: MPVEvent) {
@@ -108,13 +116,11 @@ final class VidraneMPVSession: ObservableObject {
             reachedEnd = false
             errorMessage = nil
             tracks = core.trackList()
-            let saved = (UserDefaults.standard.object(forKey: "resumePlayback") as? Bool ?? true)
-                ? WatchHistory.shared.checkpoint(for: request.url) : nil
-            let target = handoff?.target(duration: core.duration ?? 0) ?? saved?.seconds ?? 0
-            if target > 0 {
-                seek(to: target)
+            if initialResume {
+                seek(to: initialTarget)
+            } else if desiredPaused {
+                core.pause()
             }
-            if handoff?.paused == true { core.pause() }
             isBuffering = false
         case .endFile(let reason):
             // libmpv's MPV_END_FILE_REASON_ERROR is 4.
@@ -126,7 +132,10 @@ final class VidraneMPVSession: ObservableObject {
             }
         case .shutdown:
             isPaused = true
+        case .seek:
+            seekState.markSeeking()
         case .playbackRestart:
+            seekState.markRestart()
             isBuffering = false
         default:
             break
@@ -143,11 +152,15 @@ final class VidraneMPVSession: ObservableObject {
         if wasPending && seekState.pending == nil {
             if seekState.failed { seekError = "Превышено время ожидания перемотки." }
             else if let position, position < 5 { WatchHistory.shared.remove(url: request.url) }
+            if initialResume {
+                initialResume = false
+                if !seekState.failed && !desiredPaused { core.play() }
+            }
             lastSaved = Date()
         }
         if seekState.pending == nil, let position, position.isFinite && position >= 0 { elapsed = position }
         duration = length.isFinite && length > 0 ? length : 0
-        isPaused = core.isPaused
+        isPaused = initialResume ? desiredPaused : core.isPaused
         // mpv exposes demuxer-cache-state separately. This flag follows
         // actual playback pause state, not network connection activity.
         isBuffering = core.getPropertyBool("paused-for-cache") ?? false
@@ -158,6 +171,11 @@ final class VidraneMPVSession: ObservableObject {
 
     func togglePause() {
         guard started, isCurrent() else { return }
+        if initialResume {
+            desiredPaused.toggle()
+            isPaused = desiredPaused
+            return
+        }
         core.cyclePause()
         isPaused = core.isPaused
     }
@@ -202,6 +220,30 @@ final class VidraneMPVSession: ObservableObject {
         UserDefaults.standard.set(0.0, forKey: "subtitleDelay")
     }
 
+    var mediaTracks: [PlaybackTrack] {
+        tracks.map { track in
+            let kind: PlaybackTrackKind
+            switch track.type {
+            case .audio: kind = .audio
+            case .video: kind = .video
+            case .sub: kind = .subtitle
+            }
+            return PlaybackTrack(kind: kind, backendID: String(track.id),
+                name: track.title, language: track.lang, codec: track.codec,
+                selected: track.isSelected)
+        }
+    }
+
+    func selectMediaTrack(_ row: PlaybackTrack) {
+        guard started, isCurrent(), let id = Int64(row.backendID),
+              let track = tracks.first(where: {
+                  $0.id == id && ((row.kind == .audio && $0.type == .audio)
+                      || (row.kind == .subtitle && $0.type == .sub))
+              }) else { return }
+        if row.kind == .audio { selectAudio(track) }
+        else { selectSubtitle(track) }
+    }
+
     func selectAudio(_ track: MPVTrack?) {
         core.selectAudioTrack(track?.id)
         tracks = core.trackList()
@@ -240,7 +282,7 @@ final class VidraneMPVSession: ObservableObject {
             ? WatchHistory.shared.checkpoint(for: request.url) : nil
         let position = seekState.pending?.target ?? (fileReady ? elapsed : handoff?.position ?? saved?.seconds ?? 0)
         return PlaybackHandoff(position: position,
-            paused: fileReady ? isPaused : handoff?.paused ?? false,
+            paused: initialResume ? desiredPaused : fileReady ? isPaused : handoff?.paused ?? false,
             rate: started ? core.playbackSpeed : handoff?.rate ?? 1)
     }
 
@@ -500,17 +542,19 @@ struct VidraneMPVPlaybackView: View {
 
                 Menu {
                     Section("Аудиодорожки") {
-                        ForEach(session.tracks.filter { $0.type == .audio }) { track in
-                            Button(track.title ?? track.lang ?? "Аудио \(track.id)") {
-                                session.selectAudio(track)
+                        ForEach(session.mediaTracks.filter { $0.kind == .audio }) { track in
+                            Button { session.selectMediaTrack(track) } label: {
+                                if track.selected { Label(track.title, systemImage: "checkmark") }
+                                else { Text(track.title) }
                             }
                         }
                     }
                     Section("Субтитры") {
                         Button("Выключить субтитры") { session.selectSubtitle(nil) }
-                        ForEach(session.tracks.filter { $0.type == .sub }) { track in
-                            Button(track.title ?? track.lang ?? "Субтитры \(track.id)") {
-                                session.selectSubtitle(track)
+                        ForEach(session.mediaTracks.filter { $0.kind == .subtitle }) { track in
+                            Button { session.selectMediaTrack(track) } label: {
+                                if track.selected { Label(track.title, systemImage: "checkmark") }
+                                else { Text(track.title) }
                             }
                         }
                         Button("Добавить файл субтитров…") { pickingSubtitle = true }

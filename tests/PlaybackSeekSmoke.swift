@@ -10,6 +10,8 @@ struct PlaybackSeekSmoke {
         precondition(state.pending == second && !state.permitsCheckpoint)
         state.observe(position: 10, seeking: false, now: 3)
         precondition(state.pending == second)
+        state.observe(position: 80, seeking: false, now: 3.1)
+        precondition(state.pending == second) // stale nearby sample is not confirmation
         state.observe(position: 80, seeking: true, now: 4)
         precondition(state.pending != nil)
         state.observe(position: 80, seeking: false, now: 5)
