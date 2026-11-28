@@ -40,6 +40,13 @@ class Auth(paramiko.ServerInterface):
         return (paramiko.OPEN_SUCCEEDED if kind == "session"
                 else paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED)
 
+class FixtureHandle(paramiko.SFTPHandle):
+    def stat(self):
+        try:
+            return paramiko.SFTPAttributes.from_stat(os.fstat(self.readfile.fileno()))
+        except OSError as error:
+            return status(error)
+
 class FixtureSFTP(paramiko.SFTPServerInterface):
     def canonicalize(self, path):
         try:
@@ -72,7 +79,7 @@ class FixtureSFTP(paramiko.SFTPServerInterface):
             fd = os.open(real_path(path), flags, 0o600)
             mode = "r+b" if flags & os.O_RDWR else "wb" if flags & os.O_WRONLY else "rb"
             file = os.fdopen(fd, mode)
-            handle = paramiko.SFTPHandle(flags)
+            handle = FixtureHandle(flags)
             handle.readfile = file
             handle.writefile = file
             return handle
