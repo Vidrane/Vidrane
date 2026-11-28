@@ -22,6 +22,8 @@ cat > "$fixture/smb.conf" <<EOF
   security = user
   map to guest = Never
   passdb backend = tdbsam
+  idmap config * : backend = tdb
+  idmap config * : range = 100000-199999
   server min protocol = SMB3_00
   server max protocol = SMB3
   server smb encrypt = required
@@ -46,6 +48,9 @@ cat > "$fixture/smb.conf" <<EOF
   valid users = $user
   force user = $user
   nt acl support = no
+  # BSD/macOS filesystems may not implement the atomic no-replace rename
+  # used by recent Samba's temporary-name mkdir path. This is fixture-only.
+  vfs mkdir use tmp name = no
   follow symlinks = no
   wide links = no
   smb encrypt = required
@@ -55,7 +60,7 @@ printf '%s\n%s\n' vidrane-ci-only vidrane-ci-only | sudo "$prefix/bin/smbpasswd"
 smbd="$prefix/sbin/samba-dot-org-smbd"
 if [[ ! -x "$smbd" ]]; then smbd="$prefix/sbin/smbd"; fi
 sudo "$smbd" -s "$fixture/smb.conf" -D
-client=("$prefix/bin/smbclient" -p "$port" -U "$user%vidrane-ci-only" --client-protection=encrypt //127.0.0.1/fixture)
+client=("$prefix/bin/smbclient" -s "$fixture/smb.conf" -p "$port" -U "$user%vidrane-ci-only" --client-protection=encrypt //127.0.0.1/fixture)
 ready=false
 for attempt in {1..60}; do
     if "${client[@]}" -c 'ls media/*' >/dev/null 2>&1; then
@@ -69,7 +74,10 @@ test "$ready" = true
 # Verify the actual filesystem effects independently, never just exit status.
 "${client[@]}" -c "get media/fixture.bin $fixture/probe.bin"
 cmp "$fixture/share/media/fixture.bin" "$fixture/probe.bin"
-"${client[@]}" -c 'mkdir media/probe'
-test -d "$fixture/share/media/probe"
-"${client[@]}" -c 'rmdir media/probe'
+"${client[@]}" -c 'mkdir media/probe' || exit 1
+if ! test -d "$fixture/share/media/probe"; then
+    echo "Samba did not create the probe directory" >&2
+    exit 1
+fi
+"${client[@]}" -c 'rmdir media/probe' || exit 1
 test ! -e "$fixture/share/media/probe"
