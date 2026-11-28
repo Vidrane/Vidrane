@@ -53,8 +53,10 @@ struct PlaybackQueueHost: View {
     }
 
     var body: some View {
-        PlaybackHostView(request: queue.current, queue: queue)
-            .id(queue.current.id)
+        Group {
+            PlaybackHostView(request: queue.current, queue: queue)
+                .id(queue.current.id)
+        }
             .onAppear { UIApplication.shared.isIdleTimerDisabled = keepScreenOn }
             .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
             .alert("Очередь воспроизведения", isPresented: Binding(

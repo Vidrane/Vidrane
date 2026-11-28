@@ -31,10 +31,12 @@ struct PlaybackRoute: Equatable {
     private(set) var automaticFallbackUsed = false
     let compatible: Set<PlaybackBackend>
 
-    init(backend: PlaybackBackend, compatible: Set<PlaybackBackend>) {
+    init(backend: PlaybackBackend, compatible: Set<PlaybackBackend>,
+         handoff: PlaybackHandoff? = nil) {
         precondition(compatible.contains(backend))
         self.backend = backend
         self.compatible = compatible
+        self.handoff = handoff
     }
 
     mutating func change(from generation: UUID, to target: PlaybackBackend,

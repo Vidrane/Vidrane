@@ -59,6 +59,28 @@ struct PlaybackHostView: View {
     @AppStorage("decoderPreference") private var storedPreference = DecoderPreference.automatic.rawValue
     @AppStorage("playerPresentation") private var playerPresentation = PlayerPresentation.vidrane.rawValue
     @State private var route: PlaybackRoute?
+    @AppStorage("resumeMode") private var storedResumeMode = ""
+    @AppStorage("resumePlayback") private var legacyResume = true
+    @AppStorage("playbackRate") private var playbackRate = 1.0
+    @State private var resumePrompt: ResumePrompt?
+    @State private var showingResumePrompt = false
+
+    private struct ResumePrompt {
+        let backend: PlaybackBackend
+        let position: Double
+    }
+
+    private func startRoute(_ backend: PlaybackBackend, at position: Double) {
+        guard queue.isCurrent(request.id), route == nil else { return }
+        resumePrompt = nil
+        showingResumePrompt = false
+        route = PlaybackRoute(backend: backend, compatible: compatible,
+            handoff: PlaybackHandoff(position: position, paused: false, rate: playbackRate))
+    }
+
+    private var resumeMode: ResumeMode {
+        .resolved(storedResumeMode, legacyEnabled: legacyResume)
+    }
 
     private var compatible: Set<PlaybackBackend> {
         if request.remoteRelay != nil { return [.libmpv] }
@@ -84,7 +106,7 @@ struct PlaybackHostView: View {
     }
 
     private func resolveRoute() async {
-        guard route == nil else { return }
+        guard route == nil, resumePrompt == nil else { return }
         let available = compatible
         var backend: PlaybackBackend = libmpvSelected ? .libmpv : .native
         // Probe local files only. Authenticated resource-loader streams and
@@ -100,7 +122,14 @@ struct PlaybackHostView: View {
             }
         }
         guard !Task.isCancelled, queue.isCurrent(request.id), route == nil else { return }
-        route = PlaybackRoute(backend: backend, compatible: available)
+        let checkpoint = WatchHistory.shared.checkpoint(for: request.url)?.seconds
+        switch ResumePolicy.decide(mode: resumeMode, checkpoint: checkpoint) {
+        case .start(let position):
+            startRoute(backend, at: position)
+        case .ask(let position):
+            resumePrompt = ResumePrompt(backend: backend, position: position)
+            showingResumePrompt = true
+        }
     }
 
     private func isCurrent(_ generation: UUID) -> Bool {
@@ -149,5 +178,16 @@ struct PlaybackHostView: View {
             }
         }
         .task(id: request.id) { await resolveRoute() }
+        .alert("Продолжить просмотр?", isPresented: $showingResumePrompt,
+               presenting: resumePrompt) { prompt in
+            Button("Продолжить") { startRoute(prompt.backend, at: prompt.position) }
+            Button("Начать сначала") {
+                WatchHistory.shared.remove(url: request.url)
+                startRoute(prompt.backend, at: 0)
+            }
+            Button("Отмена", role: .cancel) { dismiss() }
+        } message: { prompt in
+            Text("Сохранённая позиция: \(Int(min(prompt.position, Double(Int.max / 2))) / 60) мин \(Int(min(prompt.position, Double(Int.max / 2))) % 60) с.")
+        }
     }
 }

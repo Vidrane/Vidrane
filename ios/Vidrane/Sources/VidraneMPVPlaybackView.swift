@@ -454,7 +454,9 @@ struct VidraneMPVPlaybackView: View {
             Button("OK", role: .cancel) { session.seekError = nil }
         } message: { Text(session.seekError ?? "") }
         .onChange(of: session.operationState) { state in
-            if state == .finished { queue.move(.ended, from: request.id, library: library) }
+            if state == .finished && session.isCurrent() {
+                queue.move(.ended, from: request.id, library: library)
+            }
         }
         .onChange(of: session.errorMessage) { error in
             if error != nil { onUseNative?(session.snapshot(), true) }

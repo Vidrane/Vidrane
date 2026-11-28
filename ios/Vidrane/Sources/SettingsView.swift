@@ -6,6 +6,7 @@ struct SettingsView: View {
     @AppStorage("playbackRate") private var playbackRate = 1.0
     @AppStorage("playerPresentation") private var playerPresentation = PlayerPresentation.vidrane.rawValue
     @AppStorage("resumePlayback") private var resumePlayback = true
+    @AppStorage("resumeMode") private var storedResumeMode = ""
     @AppStorage("videoScaling") private var videoScaling = VideoScaling.fit.rawValue
     @AppStorage("decoderPreference") private var decoderPreference = DecoderPreference.automatic.rawValue
     @AppStorage("mpvHardwareDecode") private var mpvHardwareDecode = "videotoolbox"
@@ -39,7 +40,14 @@ struct SettingsView: View {
                 Text(selection.detail)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Toggle("Продолжать просмотр с места остановки", isOn: $resumePlayback)
+                Picker("Продолжение просмотра", selection: Binding(
+                    get: { ResumeMode.resolved(storedResumeMode, legacyEnabled: resumePlayback) },
+                    set: { storedResumeMode = $0.rawValue }
+                )) {
+                    ForEach(ResumeMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
                 Picker("Размер видео в Vidrane", selection: $videoScaling) {
                     ForEach(VideoScaling.allCases) { scaling in
                         Text(scaling.title).tag(scaling.rawValue)
