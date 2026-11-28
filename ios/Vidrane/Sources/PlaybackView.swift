@@ -129,7 +129,7 @@ struct PlaybackView: View {
             case .success(let url):
                 _ = externalSubtitles.load(url: url)
             case .failure(let error):
-                externalSubtitles.errorMessage = error.localizedDescription
+                externalSubtitles.errorMessage = SafeNetworkError.message(error)
             }
         }
         .alert(
@@ -497,7 +497,8 @@ struct PlaybackView: View {
     }
 
     private func saveCheckpoint() {
-        guard !waitingToResume, !seekingToResume,
+        guard !waitingToResume, !seekingToResume, !reachedEnd,
+              operationState.permitsCheckpoint,
               let item = player.currentItem, item.status == .readyToPlay else { return }
         watchHistory.record(
             url: request.url,

@@ -5,6 +5,11 @@ port="$2"
 user="$(id -un)"
 prefix="$(brew --prefix samba)"
 mkdir -p "$fixture"/{share/media,share/outside,private,state,cache,lock,pid}
+# Use the runner account's POSIX ownership, not inherited host ACLs.
+chmod -RN "$fixture/share"
+chmod u+rwx "$fixture/share" "$fixture/share/media" "$fixture/share/outside"
+chmod 700 "$fixture" "$fixture/private"
+test -w "$fixture/share/media"
 python3 - "$fixture/share/media/fixture.bin" <<'PY'
 import pathlib, sys
 pathlib.Path(sys.argv[1]).write_bytes(bytes(i % 251 for i in range(200_000)))
@@ -39,6 +44,8 @@ cat > "$fixture/smb.conf" <<EOF
   read only = no
   guest ok = no
   valid users = $user
+  force user = $user
+  nt acl support = no
   follow symlinks = no
   wide links = no
   smb encrypt = required
@@ -48,11 +55,21 @@ printf '%s\n%s\n' vidrane-ci-only vidrane-ci-only | sudo "$prefix/bin/smbpasswd"
 smbd="$prefix/sbin/samba-dot-org-smbd"
 if [[ ! -x "$smbd" ]]; then smbd="$prefix/sbin/smbd"; fi
 sudo "$smbd" -s "$fixture/smb.conf" -D
+client=("$prefix/bin/smbclient" -p "$port" -U "$user%vidrane-ci-only" --client-protection=encrypt //127.0.0.1/fixture)
+ready=false
 for attempt in {1..60}; do
-    if "$prefix/bin/smbclient" -p "$port" -U "$user%vidrane-ci-only" --client-protection=encrypt //127.0.0.1/fixture -c 'ls media/*; get media/fixture.bin /dev/null; mkdir media/probe; rmdir media/probe' >/dev/null 2>&1; then
-        exit 0
+    if "${client[@]}" -c 'ls media/*' >/dev/null 2>&1; then
+        ready=true
+        break
     fi
     sleep 1
 done
-echo "Samba fixture did not become ready" >&2
-exit 1
+test "$ready" = true
+# smbclient can return success for a compound command with an earlier error.
+# Verify the actual filesystem effects independently, never just exit status.
+"${client[@]}" -c "get media/fixture.bin $fixture/probe.bin"
+cmp "$fixture/share/media/fixture.bin" "$fixture/probe.bin"
+"${client[@]}" -c 'mkdir media/probe'
+test -d "$fixture/share/media/probe"
+"${client[@]}" -c 'rmdir media/probe'
+test ! -e "$fixture/share/media/probe"

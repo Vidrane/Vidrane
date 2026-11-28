@@ -32,8 +32,9 @@ final class VidraneMPVSession: ObservableObject {
 
     private var started = false
     private var playbackLoaded = false
-    private var fileReady = false
-    private var reachedEnd = false
+    @Published private var fileReady = false
+    @Published private var reachedEnd = false
+    @Published var subtitleError: String?
 
     var operationState: OperationState {
         OperationState.playback(loaded: fileReady, buffering: isBuffering,
@@ -93,6 +94,7 @@ final class VidraneMPVSession: ObservableObject {
     }
 
     private func handle(_ event: MPVEvent) {
+        guard started else { return }
         switch event {
         case .fileLoaded:
             fileReady = true
@@ -192,9 +194,7 @@ final class VidraneMPVSession: ObservableObject {
     func addSubtitle(url: URL) throws {
         let ext = url.pathExtension.lowercased()
         guard ["srt", "ass", "ssa", "vtt"].contains(ext) else {
-            throw NSError(domain: "Vidrane", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "Поддерживаются SRT, ASS, SSA и VTT."
-            ])
+            throw LocalFileError.unsupportedSubtitle
         }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -208,7 +208,7 @@ final class VidraneMPVSession: ObservableObject {
     }
 
     private func savePosition() {
-        guard started, duration >= 30 else { return }
+        guard started, operationState.permitsCheckpoint, duration >= 30 else { return }
         WatchHistory.shared.record(url: request.url, seconds: elapsed, duration: duration)
         lastSaved = Date()
     }
@@ -216,7 +216,9 @@ final class VidraneMPVSession: ObservableObject {
     func finish() {
         guard started else { return }
         tick()
-        WatchHistory.shared.record(url: request.url, seconds: elapsed, duration: duration)
+        savePosition()
+        started = false
+        sink.receive = nil
         core.stop()
         core.destroy()
         request.remoteRelay?.stop()
@@ -372,10 +374,18 @@ struct VidraneMPVPlaybackView: View {
             switch result {
             case .success(let url):
                 do { try session.addSubtitle(url: url) }
-                catch { session.errorMessage = error.localizedDescription }
+                catch { session.subtitleError = SafeNetworkError.message(error) }
             case .failure(let error):
-                session.errorMessage = error.localizedDescription
+                session.subtitleError = SafeNetworkError.message(error)
             }
+        }
+        .alert("Внешние субтитры", isPresented: Binding(
+            get: { session.subtitleError != nil },
+            set: { if !$0 { session.subtitleError = nil } }
+        )) {
+            Button("OK", role: .cancel) { session.subtitleError = nil }
+        } message: {
+            Text(session.subtitleError ?? "")
         }
     }
 

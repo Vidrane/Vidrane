@@ -7,6 +7,8 @@ enum OperationState: Equatable {
 
     var showsProgress: Bool { self == .loading || self == .buffering || self == .retry }
 
+    var permitsCheckpoint: Bool { self == .ready || self == .buffering }
+
     static func playback(loaded: Bool, buffering: Bool, failed: Bool, ended: Bool) -> Self {
         if failed { return .failed }
         if ended { return .finished }

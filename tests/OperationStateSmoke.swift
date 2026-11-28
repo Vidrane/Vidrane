@@ -9,6 +9,10 @@ struct OperationStateSmoke {
         precondition(OperationState.playback(loaded: true, buffering: true, failed: true, ended: true) == .failed)
         precondition(OperationState.playback(loaded: true, buffering: true, failed: false, ended: true) == .finished)
         precondition(OperationState.loading.showsProgress && !OperationState.failed.showsProgress)
+        for state in [OperationState.loading, .failed, .retry, .finished, .cancelled] {
+            precondition(!state.permitsCheckpoint)
+        }
+        precondition(OperationState.ready.permitsCheckpoint && OperationState.buffering.permitsCheckpoint)
         precondition(DownloadStatus.waiting.permits(.running))
         precondition(DownloadStatus.running.permits(.finished))
         precondition(DownloadStatus.failed.permits(.waiting))

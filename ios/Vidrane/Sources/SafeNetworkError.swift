@@ -4,6 +4,7 @@ import Foundation
 /// third-party transports: they can include signed URLs, credentials or paths.
 enum SafeNetworkError {
     static func message(_ error: Error) -> String {
+        if let trusted = error as? LocalFileError { return trusted.errorDescription ?? fallback }
         if let trusted = error as? WebDAVError { return trusted.errorDescription ?? fallback }
         if let trusted = error as? WebDAVStreamError { return trusted.errorDescription ?? fallback }
         if let trusted = error as? SFTPError { return trusted.errorDescription ?? fallback }
@@ -11,6 +12,16 @@ enum SafeNetworkError {
         if let trusted = error as? HTTPResumeError { return trusted.errorDescription ?? fallback }
         if let trusted = error as? RemoteTransferError { return trusted.errorDescription ?? fallback }
         if error is CancellationError { return "Операция отменена." }
+        if let cocoa = error as? CocoaError {
+            switch cocoa.code {
+            case .fileReadNoPermission, .fileWriteNoPermission: return "Недостаточно прав для операции с файлом."
+            case .fileNoSuchFile, .fileReadNoSuchFile: return "Файл не найден."
+            case .fileWriteOutOfSpace: return "Недостаточно свободного места."
+            case .fileWriteFileExists: return "Файл уже существует."
+            case .userCancelled: return "Операция отменена."
+            default: return "Не удалось выполнить файловую операцию."
+            }
+        }
         if let urlError = error as? URLError {
             switch urlError.code {
             case .timedOut: return "Превышено время ожидания ответа."

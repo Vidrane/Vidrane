@@ -84,6 +84,9 @@ final class TransferCenter: ObservableObject {
                 journal[item.record.id] = item
                 records.append(item.record)
             }
+            // Persist the sanitized recovery snapshot even when no transfer
+            // will be started after launch.
+            persist()
         }
     }
 

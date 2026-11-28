@@ -229,7 +229,7 @@ struct LocalView: View {
         ) { result in
             switch result {
             case .success(let urls): library.importFiles(urls, to: currentFolder)
-            case .failure(let error): library.errorMessage = error.localizedDescription
+            case .failure(let error): library.errorMessage = SafeNetworkError.message(error)
             }
         }
         .sheet(item: $playlistTarget) { file in

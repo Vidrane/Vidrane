@@ -115,7 +115,7 @@ final class ExternalSubtitles: ObservableObject {
             errorMessage = nil
             return true
         } catch {
-            if displayErrors { errorMessage = "Ошибка чтения субтитров: \(error.localizedDescription)" }
+            if displayErrors { errorMessage = "Ошибка чтения субтитров: \(SafeNetworkError.message(error))" }
             return false
         }
     }

@@ -66,22 +66,6 @@ struct PlaybackRequest: Identifiable {
     }
 }
 
-enum LocalFileError: LocalizedError {
-    case invalidName
-    case invalidLocation
-    case targetExists
-    case sameFolder
-
-    var errorDescription: String? {
-        switch self {
-        case .invalidName: return "Недопустимое имя. Уберите разделители пути и скрытые имена."
-        case .invalidLocation: return "Операция разрешена только внутри медиатеки Vidrane."
-        case .targetExists: return "Файл или папка с таким названием уже существует."
-        case .sameFolder: return "Нельзя поместить папку внутрь самой себя."
-        }
-    }
-}
-
 @MainActor
 final class MediaLibrary: ObservableObject {
     @Published private(set) var files: [LocalMedia] = []
@@ -107,7 +91,7 @@ final class MediaLibrary: ObservableObject {
         do {
             try fm.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = SafeNetworkError.message(error)
         }
         restorePlaylists()
         refreshFiles()
@@ -176,7 +160,7 @@ final class MediaLibrary: ObservableObject {
                 $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending
             }
         } catch {
-            errorMessage = "Не удалось прочитать медиатеку: \(error.localizedDescription)"
+            errorMessage = "Не удалось прочитать медиатеку: \(SafeNetworkError.message(error))"
         }
     }
 
@@ -215,7 +199,7 @@ final class MediaLibrary: ObservableObject {
                 )
                 try fm.copyItem(at: source, to: target)
             } catch {
-                errorMessage = "Ошибка импорта \(source.lastPathComponent): \(error.localizedDescription)"
+                errorMessage = "Ошибка импорта: \(SafeNetworkError.message(error))"
             }
         }
         refreshFiles()
@@ -227,7 +211,7 @@ final class MediaLibrary: ObservableObject {
             try fm.createDirectory(at: target, withIntermediateDirectories: false)
             refreshFiles()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = SafeNetworkError.message(error)
         }
     }
 
@@ -265,7 +249,7 @@ final class MediaLibrary: ObservableObject {
             WatchHistory.shared.removeTree(url: file.url)
             refreshFiles()
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = SafeNetworkError.message(error)
         }
     }
 
@@ -282,7 +266,7 @@ final class MediaLibrary: ObservableObject {
             rebaseReferences(from: file.url, to: target)
             refreshFiles()
         } catch {
-            errorMessage = "Переименование: \(error.localizedDescription)"
+            errorMessage = "Переименование: \(SafeNetworkError.message(error))"
         }
     }
 
@@ -310,7 +294,7 @@ final class MediaLibrary: ObservableObject {
             }
             refreshFiles()
         } catch {
-            errorMessage = "\(copy ? "Копирование" : "Перемещение"): \(error.localizedDescription)"
+            errorMessage = "\(copy ? "Копирование" : "Перемещение"): \(SafeNetworkError.message(error))"
         }
     }
 
@@ -389,7 +373,7 @@ final class MediaLibrary: ObservableObject {
                 library: self
             )
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = SafeNetworkError.message(error)
         }
     }
 
@@ -435,7 +419,7 @@ final class MediaLibrary: ObservableObject {
             let data = try JSONEncoder().encode(playlists)
             try data.write(to: playlistsFile, options: .atomic)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = SafeNetworkError.message(error)
         }
     }
 }

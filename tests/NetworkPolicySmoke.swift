@@ -73,6 +73,10 @@ struct NetworkPolicySmoke {
         precondition(!SafeNetworkError.message(unsafe).contains("SUPER_SECRET"))
         let tls = URLError(.serverCertificateUntrusted, userInfo: [NSURLErrorFailingURLStringErrorKey: secret])
         precondition(!SafeNetworkError.message(tls).contains("SUPER_SECRET"))
+        let localError = NSError(domain: NSCocoaErrorDomain, code: CocoaError.fileReadNoPermission.rawValue,
+            userInfo: [NSLocalizedDescriptionKey: secret, NSFilePathErrorKey: secret])
+        precondition(!SafeNetworkError.message(localError).contains("SUPER_SECRET"))
+        precondition(SafeNetworkError.message(LocalFileError.unsupportedSubtitle).contains("SRT"))
         print("HTTP resume, root boundaries and sanitized error checks passed")
     }
 }
