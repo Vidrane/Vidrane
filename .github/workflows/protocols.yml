@@ -88,5 +88,6 @@ jobs:
           set -euo pipefail
           fixture="$RUNNER_TEMP/vidrane-smb-fixture"
           trap 'if test -s "$fixture/pid/smbd.pid"; then sudo kill "$(sudo cat "$fixture/pid/smbd.pid")" || true; fi' EXIT
+          trap 'if test -f "$fixture/smb.log"; then sudo tail -n 100 "$fixture/smb.log"; fi' ERR
           bash tests/protocols/smb_fixture.sh "$fixture" 14445
           swift run --skip-build --package-path "$RUNNER_TEMP/vidrane-smb" SMBIntegration "$(id -un)" 14445

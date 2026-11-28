@@ -53,8 +53,8 @@ struct SFTPIntegration {
         precondition(overwriteRejected, "exclusive create was not enforced")
         try await connection.remove(SFTPEntry(name: "upload.bin", path: "/media/upload.bin", isDirectory: false, size: 4))
         let handle = try await connection.openReadStream(entry)
-        let range = try await handle.read(offset: 65500, count: 65536)
-        precondition(range == Data((65500..<131036).map { UInt8($0 % 251) }))
+        let range = try await handle.read(offset: 65500, count: 128 * 1024)
+        precondition(range == Data((65500..<(65500 + 128 * 1024)).map { UInt8($0 % 251) }))
         do {
             _ = try await handle.read(offset: 199999, count: 2)
             fatalError("out-of-range read accepted")
