@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 enum VideoScaling: String, CaseIterable, Identifiable {
     case fit, fill, original, square, fourThree, sixteenNine, cinema185, cinema235
@@ -47,7 +48,7 @@ enum VideoGeometry {
     static func frame(width: Double, height: Double, scaling: VideoScaling,
                       orientation: VideoOrientation, sourceWidth: Double = 0,
                       sourceHeight: Double = 0, screenScale: Double = 1) -> CGSize {
-        guard width.isFinite, height.isFinite, width > 0, height > 0 else { return .zero }
+        guard width.isFinite, height.isFinite, width > 0, height > 0 else { return CGSize(width: 0, height: 0) }
         let w = orientation.swapsAxes ? height : width
         let h = orientation.swapsAxes ? width : height
         if let ratio = scaling.ratio {

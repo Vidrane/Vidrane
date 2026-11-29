@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 @main
 struct VideoGestureSmoke {
@@ -40,7 +41,7 @@ struct VideoGestureSmoke {
         let original = VideoGeometry.frame(width: 400, height: 200, scaling: .original,
             orientation: orientation, sourceWidth: 320, sourceHeight: 180, screenScale: 2)
         precondition(original == CGSize(width: 160, height: 90))
-        precondition(VideoGeometry.frame(width: .nan, height: 200, scaling: .fit, orientation: orientation) == .zero)
+        precondition(VideoGeometry.frame(width: .nan, height: 200, scaling: .fit, orientation: orientation) == CGSize(width: 0, height: 0))
         print("Gesture, zoom, pan, aspect ratios and orientation geometry passed")
     }
 }
