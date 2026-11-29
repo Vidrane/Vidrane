@@ -13,6 +13,14 @@ struct PlaybackTrackSmoke {
         let empty = PlaybackTrack(kind: .video, backendID: "7", name: nil, language: nil,
                                   codec: nil, selected: false)
         precondition(empty.title == "Видео 7")
-        print("Shared track identity, metadata and selection checks passed")
+        let japanese = PlaybackTrack(kind: .audio, backendID: "42", name: "Japanese", language: "ja-JP", codec: nil, selected: false)
+        let english = PlaybackTrack(kind: .audio, backendID: "17", name: "English", language: "en", codec: nil, selected: false)
+        precondition(PlaybackTrackMatcher.match(PlaybackTrackChoice(track: audio), kind: .audio, in: [english, japanese]) == japanese)
+        let ambiguous = PlaybackTrack(kind: .audio, backendID: "43", name: "Commentary", language: "ja", codec: nil, selected: false)
+        precondition(PlaybackTrackMatcher.match(PlaybackTrackChoice(track: audio), kind: .audio, in: [japanese, ambiguous]) == nil)
+        precondition(PlaybackTrackMatcher.match(.metadata(name: "Japanese", language: "jpn"), kind: .audio, in: [japanese, ambiguous]) == japanese)
+        precondition(PlaybackTrackMatcher.match(.off, kind: .subtitle, in: [subtitle]) == nil)
+        precondition(PlaybackTrackMatcher.match(.metadata(name: nil, language: "und"), kind: .audio, in: [japanese]) == nil)
+        print("Shared track identity, metadata, conservative handoff and ambiguity checks passed")
     }
 }

@@ -10,11 +10,13 @@ struct PlaybackHandoff: Equatable {
     let position: Double
     let paused: Bool
     let rate: Double
+    let tracks: PlaybackTrackPreferences
 
-    init(position: Double, paused: Bool, rate: Double) {
+    init(position: Double, paused: Bool, rate: Double, tracks: PlaybackTrackPreferences = .init()) {
         self.position = position.isFinite ? max(0, position) : 0
         self.paused = paused
         self.rate = PlaybackRatePolicy.requested(rate)
+        self.tracks = tracks
     }
 
     func target(duration: Double) -> Double {

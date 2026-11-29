@@ -29,6 +29,7 @@ final class VidraneMPVSession: ObservableObject {
     private var initialResume = false
     private var desiredPaused = false
     private var interruption = AudioInterruptionPolicy()
+    private var trackPreferences = PlaybackTrackPreferences()
     @Published private(set) var effectiveRate = 1.0
     @Published var speedError: String?
     @Published var seekError: String?
@@ -103,6 +104,7 @@ final class VidraneMPVSession: ObservableObject {
         let source = request.url.isFileURL ? request.url.path : request.url.absoluteString
         let saved = (UserDefaults.standard.object(forKey: "resumePlayback") as? Bool ?? true)
             ? WatchHistory.shared.checkpoint(for: request.url) : nil
+        trackPreferences = handoff?.tracks ?? .init()
         initialTarget = handoff?.position ?? saved?.seconds ?? 0
         initialResume = initialTarget > 0
         desiredPaused = handoff?.paused ?? false
@@ -118,6 +120,7 @@ final class VidraneMPVSession: ObservableObject {
             reachedEnd = false
             errorMessage = nil
             tracks = core.trackList()
+            restoreTrackPreferences()
             if initialResume {
                 seek(to: initialTarget)
             } else if desiredPaused {
@@ -294,8 +297,44 @@ final class VidraneMPVSession: ObservableObject {
                   $0.id == id && ((row.kind == .audio && $0.type == .audio)
                       || (row.kind == .subtitle && $0.type == .sub))
               }) else { return }
-        if row.kind == .audio { selectAudio(track) }
-        else { selectSubtitle(track) }
+        if row.kind == .audio {
+            trackPreferences.audio = PlaybackTrackChoice(track: row)
+            selectAudio(track)
+        } else {
+            // External subtitle files have their own lifetime. Never
+            // treat their labels as an embedded-track identity.
+            trackPreferences.subtitle = isEmbeddedSubtitle(id: id)
+                ? PlaybackTrackChoice(track: row) : .unchanged
+            selectSubtitle(track)
+        }
+    }
+
+    private func isEmbeddedSubtitle(id: Int64) -> Bool {
+        guard let json = core.getPropertyString("track-list"), let data = json.data(using: .utf8),
+              let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]],
+              let row = rows.first(where: {
+                  ($0["id"] as? NSNumber)?.int64Value == id && ($0["type"] as? String) == "sub"
+              }) else { return false }
+        return (row["external"] as? Bool) == false
+    }
+
+    private func restoreTrackPreferences() {
+        if let match = PlaybackTrackMatcher.match(trackPreferences.audio, kind: .audio, in: mediaTracks),
+           let id = Int64(match.backendID) {
+            core.selectAudioTrack(id)
+        }
+        if trackPreferences.subtitle == .off {
+            core.selectSubtitleTrack(nil)
+        } else {
+            let embedded = mediaTracks.filter {
+                $0.kind == .subtitle && Int64($0.backendID).map { isEmbeddedSubtitle(id: $0) } == true
+            }
+            if let match = PlaybackTrackMatcher.match(trackPreferences.subtitle, kind: .subtitle, in: embedded),
+               let id = Int64(match.backendID) {
+                core.selectSubtitleTrack(id)
+            }
+        }
+        tracks = core.trackList()
     }
 
     func selectAudio(_ track: MPVTrack?) {
@@ -304,6 +343,8 @@ final class VidraneMPVSession: ObservableObject {
     }
 
     func selectSubtitle(_ track: MPVTrack?) {
+        guard started, isCurrent() else { return }
+        if track == nil { trackPreferences.subtitle = .off }
         core.selectSubtitleTrack(track?.id)
         tracks = core.trackList()
     }
@@ -320,6 +361,7 @@ final class VidraneMPVSession: ObservableObject {
         try FileManager.default.copyItem(at: url, to: copy)
         if let old = tempSubtitle { try? FileManager.default.removeItem(at: old) }
         tempSubtitle = copy
+        trackPreferences.subtitle = .unchanged
         core.addSubtitleFile(copy.path)
         tracks = core.trackList()
     }
@@ -336,8 +378,9 @@ final class VidraneMPVSession: ObservableObject {
             ? WatchHistory.shared.checkpoint(for: request.url) : nil
         let position = seekState.pending?.target ?? (fileReady ? elapsed : handoff?.position ?? saved?.seconds ?? 0)
         return PlaybackHandoff(position: position,
-            paused: initialResume ? desiredPaused : fileReady ? isPaused : handoff?.paused ?? false,
-            rate: started ? effectiveRate : handoff?.rate ?? 1)
+            paused: interruption.interrupted || (initialResume ? desiredPaused : fileReady ? isPaused : handoff?.paused ?? false),
+            rate: started ? PlaybackRatePolicy.requested(UserDefaults.standard.double(forKey: "playbackRate")) : handoff?.rate ?? 1,
+            tracks: trackPreferences)
     }
 
     func finish() {

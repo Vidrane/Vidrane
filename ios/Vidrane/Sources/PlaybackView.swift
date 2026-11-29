@@ -44,6 +44,7 @@ struct PlaybackView: View {
     @State private var failureReported = false
     @State private var initialResume = false
     @State private var trackRevision = 0
+    @State private var trackPreferences = PlaybackTrackPreferences()
     @State private var showingControls = true
     @State private var playbackError: String?
     @State private var operationState: OperationState = .loading
@@ -494,6 +495,15 @@ struct PlaybackView: View {
         _ option: AVMediaSelectionOption?,
         in group: AVMediaSelectionGroup
     ) {
+        guard isCurrent() else { return }
+        let kind: PlaybackTrackKind = group === subtitleGroup ? .subtitle : .audio
+        if let option, let index = group.options.firstIndex(where: { $0 === option }) {
+            let choice = PlaybackTrackChoice(track: track(option, index: index, kind: kind, group: group))
+            if kind == .audio { trackPreferences.audio = choice }
+            else { trackPreferences.subtitle = choice }
+        } else if kind == .subtitle {
+            trackPreferences.subtitle = .off
+        }
         // Manual selection overrides the user's system language preferences
         // for this playback session only.
         player.appliesMediaSelectionCriteriaAutomatically = false
@@ -515,7 +525,33 @@ struct PlaybackView: View {
             guard isCurrent(), player.currentItem === item else { return }
             audioGroup = audio
             subtitleGroup = subtitles
+            restoreTrackPreferences(item: item)
         }
+    }
+
+    private func restoreTrackPreferences(item: AVPlayerItem) {
+        guard isCurrent(), player.currentItem === item else { return }
+        for (kind, group, choice) in [
+            (PlaybackTrackKind.audio, audioGroup, trackPreferences.audio),
+            (PlaybackTrackKind.subtitle, subtitleGroup, trackPreferences.subtitle)
+        ] {
+            guard let group else { continue }
+            if kind == .subtitle && choice == .off {
+                player.appliesMediaSelectionCriteriaAutomatically = false
+                item.select(nil, in: group)
+                continue
+            }
+            let rows = group.options.enumerated().map {
+                track($0.element, index: $0.offset, kind: kind, group: group)
+            }
+            if let match = PlaybackTrackMatcher.match(choice, kind: kind, in: rows),
+               let index = Int(match.backendID), group.options.indices.contains(index) {
+                player.appliesMediaSelectionCriteriaAutomatically = false
+                item.select(group.options[index], in: group)
+                if kind == .subtitle { externalSubtitles.enabled = false }
+            }
+        }
+        trackRevision += 1
     }
 
     private func start() {
@@ -523,6 +559,7 @@ struct PlaybackView: View {
         selectedPresentation = PlayerPresentation(rawValue: playerPresentation) ?? .vidrane
         externalSubtitles.loadSidecar(for: request.url)
         let saved = resumePlayback ? watchHistory.checkpoint(for: request.url) : nil
+        trackPreferences = handoff?.tracks ?? .init()
         pendingResume = handoff?.position ?? saved?.seconds ?? 0
         pendingDuration = saved?.duration ?? 0
         desiredPlaying = !(handoff?.paused ?? false)
@@ -644,7 +681,8 @@ struct PlaybackView: View {
 
     private func snapshot() -> PlaybackHandoff {
         let position = seekState.pending?.target ?? (waitingToResume ? pendingResume : elapsed)
-        return PlaybackHandoff(position: position, paused: !desiredPlaying, rate: playbackRate)
+        return PlaybackHandoff(position: position, paused: interruption.interrupted || !desiredPlaying,
+                               rate: playbackRate, tracks: trackPreferences)
     }
 
     private func nativeRate(_ value: Double) -> Double {
