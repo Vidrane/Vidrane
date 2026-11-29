@@ -35,4 +35,9 @@ if [[ ! -f "$FRAMEWORK/Info.plist" ]]; then
   exit 1
 fi
 
+# Apply Vidrane's additive renderer source on every invocation. The upstream
+# source and XCFramework remain pinned and are not replaced.
+install -m 0644 "$ROOT/ios/mpv/overlays/MPVSoftwareView.swift" \
+  "$MPV_ROOT/MPVKit/Sources/MPVKit/MPVSoftwareView.swift"
+
 echo "Prepared main build MPVKit ${RELEASE} from ${SOURCE_SHA}"

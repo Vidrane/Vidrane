@@ -45,6 +45,8 @@ final class VidraneMPVSession: ObservableObject {
     @Published private(set) var diagnostics = VideoDiagnostics()
     @Published var processingError: String?
     private var lastDiagnosticsAt = 0.0
+    @Published private(set) var renderer: MPVRendererBackend?
+    let rendererPreference = MPVRendererPreference.resolve(UserDefaults.standard.string(forKey: "mpvRenderer"))
     @Published private(set) var sourceSize = CGSize.zero
     @Published private(set) var elapsed: Double = 0
     @Published private(set) var duration: Double = 0
@@ -79,8 +81,8 @@ final class VidraneMPVSession: ObservableObject {
         try core.create()
 
         var configuration = MPVConfiguration()
-        configuration.hwdec = UserDefaults.standard.string(forKey: "mpvHardwareDecode") == "software"
-            ? "no" : "videotoolbox"
+        configuration.hwdec = (rendererPreference.candidates.first ?? .openGL)
+            .hardwareOption(preference: UserDefaults.standard.string(forKey: "mpvHardwareDecode"))
         // Vidrane owns resume state so switching decoders uses the same
         // watch-history data. Don't enable mpv's parallel watch-later store.
         configuration.resumePlaybackEnabled = false
@@ -104,8 +106,16 @@ final class VidraneMPVSession: ObservableObject {
         lastSaved = Date()
     }
 
-    /// Called only after an MPVGLView successfully attaches its render
-    /// context, never before mpv_initialize().
+    func selectRenderer(_ backend: MPVRendererBackend) -> Bool {
+        guard started, isCurrent(), !playbackLoaded else { return false }
+        let hwdec = backend.hardwareOption(preference: UserDefaults.standard.string(forKey: "mpvHardwareDecode"))
+        guard core.setPropertyString("hwdec", hwdec) >= 0 else { return false }
+        renderer = backend
+        return true
+    }
+
+    /// Called only after a renderer successfully attaches its context,
+    /// never before mpv_initialize().
     func load() {
         guard started, isCurrent(), !playbackLoaded else { return }
         playbackLoaded = true
@@ -644,20 +654,36 @@ private struct MPVRenderSurface: UIViewRepresentable {
     func makeUIView(context: Context) -> UIView {
         do {
             try session.prepare()
-            guard let video = MPVGLView(core: session.core) else {
-                session.errorMessage = "OpenGL ES 3 недоступен на этом устройстве."
-                return UIView()
+            for backend in session.rendererPreference.candidates {
+                guard session.selectRenderer(backend) else { continue }
+                switch backend {
+                case .openGL:
+                    guard let video = MPVGLView(core: session.core) else { continue }
+                    video.backgroundColor = .black
+                    do {
+                        try video.attachRenderContext()
+                        session.load()
+                        return video
+                    } catch {
+                        video.teardown()
+                    }
+                case .software:
+                    let video = MPVSoftwareView(core: session.core)
+                    do {
+                        try video.attachRenderContext()
+                        video.onRenderError = { [weak session] _ in
+                            guard let session, session.isCurrent() else { return }
+                            session.errorMessage = "Ошибка программного рендеринга libmpv."
+                        }
+                        session.load()
+                        return video
+                    } catch {
+                        video.teardown()
+                    }
+                }
             }
-            video.backgroundColor = .black
-            do {
-                try video.attachRenderContext()
-            } catch {
-                session.errorMessage = "Ошибка рендеринга libmpv: \(SafeNetworkError.message(error))"
-                video.teardown()
-                return UIView()
-            }
-            session.load()
-            return video
+            session.errorMessage = "Не удалось создать выбранный рендерер libmpv."
+            return UIView()
         } catch {
             session.errorMessage = "Не удалось запустить libmpv: \(SafeNetworkError.message(error))"
             return UIView()
@@ -668,6 +694,8 @@ private struct MPVRenderSurface: UIViewRepresentable {
 
     static func dismantleUIView(_ view: UIView, coordinator: VidraneMPVSession) {
         if let video = view as? MPVGLView {
+            video.teardown()
+        } else if let video = view as? MPVSoftwareView {
             video.teardown()
         }
         // mpv_render_context_free MUST precede mpv_terminate_destroy.

@@ -25,6 +25,7 @@ struct SettingsView: View {
     @AppStorage("videoScaling") private var videoScaling = VideoScaling.fit.rawValue
     @AppStorage("decoderPreference") private var decoderPreference = DecoderPreference.automatic.rawValue
     @AppStorage("mpvHardwareDecode") private var mpvHardwareDecode = "videotoolbox"
+    @AppStorage("mpvRenderer") private var mpvRenderer = MPVRendererPreference.automatic.rawValue
     @AppStorage("subtitleFontSize") private var subtitleFontSize = 24.0
     @AppStorage("subtitleDelay") private var subtitleDelay = 0.0
     @AppStorage("subtitleBackground") private var subtitleBackground = true
@@ -115,6 +116,13 @@ struct SettingsView: View {
                     value: PlaybackDecoderAvailability.hasLibmpv ? "Да" : "Нет"
                 )
                 if PlaybackDecoderAvailability.hasLibmpv {
+                    Picker("libmpv: рендерер", selection: $mpvRenderer) {
+                        ForEach(MPVRendererPreference.allCases) { renderer in
+                            Text(renderer.title).tag(renderer.rawValue)
+                        }
+                    }
+                    Text("Авто: OpenGL ES, затем CPU при ошибке создания контекста. Software ограничен 720p / 30 кадрами в секунду и использует программное декодирование. Изменения применяются к следующему файлу.")
+                        .font(.footnote).foregroundStyle(.secondary)
                     Picker("libmpv: декодирование", selection: $mpvHardwareDecode) {
                         Text("VideoToolbox (аппаратное)").tag("videotoolbox")
                         Text("Программное").tag("software")
