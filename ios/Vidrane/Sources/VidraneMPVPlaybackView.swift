@@ -28,6 +28,7 @@ final class VidraneMPVSession: ObservableObject {
     private var initialTarget = 0.0
     private var initialResume = false
     private var desiredPaused = false
+    private var sleepPaused = false
     private var interruption = AudioInterruptionPolicy()
     private var trackPreferences = PlaybackTrackPreferences()
     private var segment = PlaybackSegment()
@@ -112,7 +113,7 @@ final class VidraneMPVSession: ObservableObject {
         trackPreferences = handoff?.tracks ?? .init()
         initialTarget = handoff?.position ?? saved?.seconds ?? 0
         initialResume = initialTarget > 0
-        desiredPaused = handoff?.paused ?? false
+        desiredPaused = (handoff?.paused ?? false) || sleepPaused
         if initialResume || desiredPaused { core.pause() }
         if core.command(["loadfile", source, "replace"]) < 0 {
             errorMessage = "libmpv отклонил открытие медиаресурса."
@@ -170,7 +171,7 @@ final class VidraneMPVSession: ObservableObject {
             else if let position, position < 5 { WatchHistory.shared.remove(url: request.url) }
             if initialResume {
                 initialResume = false
-                if !seekState.failed && !desiredPaused && !interruption.interrupted { core.play() }
+                if !seekState.failed && !desiredPaused && !interruption.interrupted && !sleepPaused { core.play() }
             }
             lastSaved = Date()
         }
@@ -186,8 +187,23 @@ final class VidraneMPVSession: ObservableObject {
         }
     }
 
+    func setSleepPaused(_ value: Bool) {
+        guard isCurrent() else { return }
+        sleepPaused = value
+        if value {
+            interruption.userPaused()
+            desiredPaused = true
+            if started {
+                core.pause()
+                isPaused = true
+                savePosition()
+            }
+        }
+    }
+
     func togglePause() {
         guard started, isCurrent() else { return }
+        sleepPaused = false
         if interruption.interrupted {
             interruption.userPaused()
             desiredPaused = true
@@ -275,7 +291,7 @@ final class VidraneMPVSession: ObservableObject {
             let resume = interruption.end(systemAllowsResume: shouldResume)
             guard wasInterrupted else { return }
             desiredPaused = !resume
-            if resume && !initialResume { core.play() }
+            if resume && !initialResume && !sleepPaused { core.play() }
         case .outputRemoved:
             interruption.userPaused()
             desiredPaused = true
@@ -570,6 +586,7 @@ struct VidraneMPVPlaybackView: View {
                 Text(request.title).lineLimit(1).font(.subheadline.weight(.medium))
                 Spacer()
                 PlaybackQueueControls(queue: queue, requestID: request.id, beforeMove: session.savePosition)
+                PlaybackSessionMenu(queue: queue)
                 if let onUseNative {
                     Button("Apple / AVFoundation") { onUseNative(session.snapshot(), false) }
                         .font(.caption)
@@ -643,7 +660,12 @@ struct VidraneMPVPlaybackView: View {
             }
         }
         .background(.black)
-        .onAppear { session.setSegment(queue.segment) }
+        .onAppear {
+            queue.pollSleep()
+            session.setSleepPaused(queue.sleepTimer.expired)
+            session.setSegment(queue.segment)
+        }
+        .onChange(of: queue.sleepTimer.expired) { value in session.setSleepPaused(value) }
         .onChange(of: queue.segment) { segment in session.setSegment(segment) }
         .onChange(of: session.segmentError) { error in
             if let error, session.isCurrent() {
@@ -669,6 +691,8 @@ struct VidraneMPVPlaybackView: View {
             if paused && !controlsLocked { showControls = true }
         }
         .onChange(of: scenePhase) { phase in
+            queue.pollSleep()
+            session.setSleepPaused(queue.sleepTimer.expired)
             session.sceneChanged(phase, allowBackgroundAudio: backgroundAudio)
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { event in
@@ -751,7 +775,10 @@ struct VidraneMPVPlaybackView: View {
                 Button { session.skip(-10) } label: {
                     Image(systemName: "gobackward.10")
                 }
-                Button { session.togglePause() } label: {
+                Button {
+                    queue.acknowledgeSleep()
+                    session.togglePause()
+                } label: {
                     Image(systemName: session.isPaused ? "play.fill" : "pause.fill")
                         .font(.system(size: 29))
                 }

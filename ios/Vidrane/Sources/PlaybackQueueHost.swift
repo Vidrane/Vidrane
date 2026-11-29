@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Combine
 
 /// Owns the presentation lifetime independently of a particular decoder
 /// or item. Old callbacks cannot advance a replacement request.
@@ -11,6 +12,21 @@ final class PlaybackQueueController: ObservableObject {
     @Published private(set) var skippedCount = 0
     @Published var videoOrientation = VideoOrientation()
     @Published var segment = PlaybackSegment()
+    @Published var sleepTimer = PlaybackSleepTimer()
+    @Published var screenOrientation: PlayerScreenOrientation = .automatic
+
+    func scheduleSleep(_ minutes: Int) {
+        _ = sleepTimer.schedule(minutes: minutes, now: ProcessInfo.processInfo.systemUptime)
+    }
+
+    func pollSleep() {
+        var next = sleepTimer
+        if next.poll(now: ProcessInfo.processInfo.systemUptime) { sleepTimer = next }
+    }
+
+    func acknowledgeSleep() {
+        if sleepTimer.expired { sleepTimer.cancel() }
+    }
     private let items: [LocalMedia]
 
     init(request: PlaybackRequest) {
@@ -24,7 +40,9 @@ final class PlaybackQueueController: ObservableObject {
     func isCurrent(_ id: UUID) -> Bool { current.id == id }
 
     func move(_ step: PlaybackQueueStep, from id: UUID, library: MediaLibrary) {
-        guard isCurrent(id), var updated = order else { return }
+        pollSleep()
+        guard isCurrent(id), var updated = order,
+              step != .ended || !sleepTimer.expired else { return }
         let candidates = updated.candidates(step)
         guard !candidates.isEmpty else { return }
         var skipped = 0
@@ -61,6 +79,8 @@ final class PlaybackQueueController: ObservableObject {
 struct PlaybackQueueHost: View {
     @StateObject private var queue: PlaybackQueueController
     @AppStorage("keepScreenOn") private var keepScreenOn = true
+    @Environment(\.scenePhase) private var scenePhase
+    private let sleepTicker = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
 
     init(request: PlaybackRequest) {
         _queue = StateObject(wrappedValue: PlaybackQueueController(request: request))
@@ -72,7 +92,24 @@ struct PlaybackQueueHost: View {
                 .id(queue.current.id)
         }
             .onAppear { UIApplication.shared.isIdleTimerDisabled = keepScreenOn }
-            .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+            .onReceive(sleepTicker) { _ in queue.pollSleep() }
+            .onChange(of: scenePhase) { phase in
+                queue.pollSleep()
+                if phase == .active && queue.screenOrientation != .automatic {
+                    VidraneOrientationDelegate.apply(queue.screenOrientation)
+                }
+            }
+            .onChange(of: queue.screenOrientation) { mode in
+                VidraneOrientationDelegate.apply(mode) {
+                    if queue.screenOrientation == mode {
+                        queue.errorMessage = "iOS не разрешила выбранную ориентацию экрана."
+                    }
+                }
+            }
+            .onDisappear {
+                UIApplication.shared.isIdleTimerDisabled = false
+                VidraneOrientationDelegate.apply(.automatic)
+            }
             .alert("Очередь воспроизведения", isPresented: Binding(
                 get: { queue.errorMessage != nil },
                 set: { if !$0 { queue.errorMessage = nil } }

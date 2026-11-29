@@ -3,6 +3,8 @@ import AVFoundation
 
 @main
 struct VidraneApp: App {
+    @UIApplicationDelegateAdaptor(VidraneOrientationDelegate.self) private var orientationDelegate
+
     init() {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
     }

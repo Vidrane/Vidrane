@@ -44,6 +44,8 @@ jobs:
           /tmp/vidrane-segment-smoke
           swiftc ios/Vidrane/Sources/PlaybackControlsPolicy.swift tests/PlaybackControlsSmoke.swift -o /tmp/vidrane-controls-smoke
           /tmp/vidrane-controls-smoke
+          swiftc ios/Vidrane/Sources/PlaybackSleepTimer.swift tests/PlaybackSleepSmoke.swift -o /tmp/vidrane-sleep-smoke
+          /tmp/vidrane-sleep-smoke
       - name: AVFoundation asset compatibility smoke
         if: matrix.profile == 'Personal'
         run: |

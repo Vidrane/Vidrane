@@ -147,7 +147,12 @@ struct PlaybackView: View {
             if !value && !controlsLocked { showingControls = true }
         }
         .onChange(of: queue.segment) { _ in installSegmentObserver() }
+        .onChange(of: queue.sleepTimer.expired) { expired in
+            if expired { pauseForSleep() }
+        }
         .onChange(of: scenePhase) { phase in
+            queue.pollSleep()
+            if queue.sleepTimer.expired { pauseForSleep() }
             if phase != .active { saveCheckpoint() }
             if phase == .background && !backgroundAudio {
                 interruption.userPaused()
@@ -173,7 +178,8 @@ struct PlaybackView: View {
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { message in
             guard isCurrent(), !reachedEnd, let ended = message.object as? AVPlayerItem,
                   ended === player.currentItem else { return }
-            if let start = queue.segment.range?.lowerBound, !seekState.failed {
+            queue.pollSleep()
+            if !queue.sleepTimer.expired, let start = queue.segment.range?.lowerBound, !seekState.failed {
                 guard seekState.pending == nil else { return }
                 desiredPlaying = true
                 initialResume = true
@@ -257,6 +263,7 @@ struct PlaybackView: View {
             .accessibilityLabel("Начать сначала")
 
             PlaybackQueueControls(queue: queue, requestID: request.id, beforeMove: saveCheckpoint)
+            PlaybackSessionMenu(queue: queue)
             if selectedPresentation == .vidrane {
                 Button {
                     controlsLocked = true
@@ -621,7 +628,8 @@ struct PlaybackView: View {
         trackPreferences = handoff?.tracks ?? .init()
         pendingResume = handoff?.position ?? saved?.seconds ?? 0
         pendingDuration = saved?.duration ?? 0
-        desiredPlaying = !(handoff?.paused ?? false)
+        queue.pollSleep()
+        desiredPlaying = !(handoff?.paused ?? false) && !queue.sleepTimer.expired
         if let handoff { playbackRate = handoff.rate }
         playbackRate = PlaybackRatePolicy.requested(playbackRate)
         rateReady = false
@@ -791,7 +799,7 @@ struct PlaybackView: View {
     private func updateRate() { effectiveRate = nativeRate(playbackRate) }
 
     private func playAtEffectiveRate() {
-        guard !interruption.interrupted, desiredPlaying else { return }
+        guard !interruption.interrupted, desiredPlaying, !queue.sleepTimer.expired else { return }
         updateRate()
         player.playImmediately(atRate: Float(effectiveRate))
     }
@@ -819,8 +827,17 @@ struct PlaybackView: View {
         }
     }
 
+    private func pauseForSleep() {
+        guard isCurrent() else { return }
+        interruption.userPaused()
+        desiredPlaying = false
+        player.pause()
+        saveCheckpoint()
+    }
+
     private func togglePlaying() {
         guard isCurrent() else { return }
+        queue.acknowledgeSleep()
         if interruption.interrupted {
             interruption.userPaused()
             desiredPlaying = false
