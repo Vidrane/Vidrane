@@ -9,6 +9,8 @@ struct VideoRendererSmoke {
         precondition(MPVRendererPreference.openGL.candidates == [.openGL])
         precondition(MPVRendererPreference.software.candidates == [.software])
         precondition(MPVRendererPreference.metal.candidates == [.metal])
+        precondition(MPVRendererPreference.sampleBuffer.candidates == [.sampleBuffer])
+        precondition(MPVRendererBackend.sampleBuffer.hardwareOption(preference: "videotoolbox") == "no")
         precondition(MPVRendererBackend.metal.hardwareOption(preference: "videotoolbox") == "no")
         precondition(MPVRendererBackend.openGL.hardwareOption(preference: nil) == "videotoolbox")
         precondition(MPVRendererBackend.openGL.hardwareOption(preference: "software") == "no")

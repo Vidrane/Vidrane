@@ -1,6 +1,7 @@
 import Foundation
 import CoreVideo
 import CoreGraphics
+import CoreMedia
 
 @main
 struct PixelFrameSmoke {
@@ -22,6 +23,15 @@ struct PixelFrameSmoke {
         let frame = MPVPixelFrame(buffer: buffer, hostTime: 1)
         let image = frame.makeImage()
         precondition(image?.width == 64 && image?.height == 32)
+        guard let sample = frame.makeImmediateSample() else { fatalError("sample conversion") }
+        precondition(CMSampleBufferGetImageBuffer(sample) === buffer)
+        precondition(CMSampleBufferGetPresentationTimeStamp(sample).seconds == 1)
+        let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)!
+        let entry = CFArrayGetValueAtIndex(attachments, 0)!
+        let dictionary = unsafeBitCast(entry, to: CFDictionary.self)
+        precondition(CFDictionaryContainsKey(dictionary,
+            Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque()))
+        precondition(MPVPixelFrame(buffer: buffer, hostTime: .nan).makeImmediateSample() == nil)
         let second = pool.next(width: 64, height: 32)
         let third = pool.next(width: 64, height: 32)
         precondition(second != nil && third != nil)
@@ -30,6 +40,6 @@ struct PixelFrameSmoke {
         }
         pool.clear()
         precondition(pool.next(width: 32, height: 64) != nil)
-        print("CoreVideo frame pool, BGRA opacity, CoreGraphics output and allocation limit passed")
+        print("CoreVideo frame pool, BGRA opacity, CoreGraphics output, immediate CMSampleBuffer and allocation limit passed")
     }
 }

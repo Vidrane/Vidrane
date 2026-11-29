@@ -667,9 +667,10 @@ private struct MPVRenderSurface: UIViewRepresentable {
                     } catch {
                         video.teardown()
                     }
-                case .software, .metal:
-                    let video = MPVSoftwareView(core: session.core,
-                        output: backend == .metal ? .metal : .coreAnimation)
+                case .software, .metal, .sampleBuffer:
+                    let output: MPVPixelOutput = backend == .metal ? .metal :
+                        backend == .sampleBuffer ? .sampleBuffer : .coreAnimation
+                    let video = MPVSoftwareView(core: session.core, output: output)
                     do {
                         try video.attachRenderContext()
                         video.onRenderError = { [weak session] _ in

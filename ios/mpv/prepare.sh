@@ -37,7 +37,7 @@ fi
 
 # Apply Vidrane's additive renderer source on every invocation. The upstream
 # source and XCFramework remain pinned and are not replaced.
-for overlay in MPVSoftwareView.swift MPVPixelFrame.swift MPVMetalOutput.swift; do
+for overlay in MPVSoftwareView.swift MPVPixelFrame.swift MPVMetalOutput.swift MPVSampleBufferOutput.swift; do
   install -m 0644 "$ROOT/ios/mpv/overlays/$overlay" \
     "$MPV_ROOT/MPVKit/Sources/MPVKit/$overlay"
 done

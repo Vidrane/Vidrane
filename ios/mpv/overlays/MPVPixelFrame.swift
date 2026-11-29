@@ -1,6 +1,7 @@
 import Foundation
 import CoreVideo
 import CoreGraphics
+import CoreMedia
 
 /// Owned BGRA frame. The clock value is host time, NOT a media PTS.
 /// Only the producer may mutate the buffer, before publishing it.
@@ -24,6 +25,30 @@ struct MPVPixelFrame {
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue |
                 CGBitmapInfo.byteOrder32Little.rawValue),
             provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+
+    /// Immediate presentation is appropriate for the foreground output:
+    /// libmpv controls A/V timing. This is NOT a media-time PiP timebase.
+    func makeImmediateSample() -> CMSampleBuffer? {
+        guard hostTime.isFinite, hostTime >= 0, hostTime < Double(Int64.max / 1_000_000) else { return nil }
+        var format: CMVideoFormatDescription?
+        guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault,
+            imageBuffer: buffer, formatDescriptionOut: &format) == noErr, let format else { return nil }
+        var timing = CMSampleTimingInfo(duration: .invalid,
+            presentationTimeStamp: CMTime(seconds: hostTime, preferredTimescale: 1_000_000),
+            decodeTimeStamp: .invalid)
+        var sample: CMSampleBuffer?
+        guard CMSampleBufferCreateReadyWithImageBuffer(allocator: kCFAllocatorDefault,
+            imageBuffer: buffer, formatDescription: format, sampleTiming: &timing,
+            sampleBufferOut: &sample) == noErr, let sample else { return nil }
+        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true),
+              CFArrayGetCount(attachments) > 0,
+              let entry = CFArrayGetValueAtIndex(attachments, 0) else { return nil }
+        let dictionary = unsafeBitCast(entry, to: CFMutableDictionary.self)
+        CFDictionarySetValue(dictionary,
+            Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
+            Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
+        return sample
     }
 
     /// libmpv bgr0 leaves byte 3 undefined. Normalize it before a BGRA

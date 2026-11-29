@@ -102,7 +102,7 @@ struct MPVVideoProcessingView: View {
                 Section("Рендерер") {
                     LabeledContent("Выбранный режим", value: session.rendererPreference.title)
                     LabeledContent("Активный вывод", value: session.renderer?.title ?? "Не определён")
-                    if session.renderer == .software || session.renderer == .metal {
+                    if let renderer = session.renderer, renderer != .openGL {
                         Text("CPU-вывод ограничен размером поверхности и частотой обновлений. HDR и часть GPU-фильтров могут не поддерживаться.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }

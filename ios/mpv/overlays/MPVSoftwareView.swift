@@ -6,7 +6,7 @@ import CoreVideo
 import CMPV
 
 public enum MPVPixelOutput {
-    case coreAnimation, metal
+    case coreAnimation, metal, sampleBuffer
 }
 
 public final class MPVSoftwareView: UIView {
@@ -22,6 +22,8 @@ public final class MPVSoftwareView: UIView {
     private let pool = MPVPixelFramePool()
     private let output: MPVPixelOutput
     private var metal: MPVMetalOutput?
+    private var sampleOutput: MPVSampleBufferOutput?
+    private var consecutiveBufferFailures = 0
     private let delivery = DispatchSemaphore(value: 1)
     // Main-thread-only display lifetime.
     private var closed = false
@@ -43,6 +45,10 @@ public final class MPVSoftwareView: UIView {
         if output == .metal {
             guard let surface = MPVMetalOutput(frame: bounds) else { throw MPVError(-1) }
             metal = surface
+            addSubview(surface)
+        } else if output == .sampleBuffer {
+            let surface = MPVSampleBufferOutput(frame: bounds)
+            sampleOutput = surface
             addSubview(surface)
         }
         let code: Int32 = renderQueue.sync {
@@ -66,6 +72,7 @@ public final class MPVSoftwareView: UIView {
     public override func layoutSubviews() {
         super.layoutSubviews()
         metal?.frame = bounds
+        sampleOutput?.frame = bounds
         let w = Double(bounds.width * contentScaleFactor)
         let h = Double(bounds.height * contentScaleFactor)
         guard w.isFinite, h.isFinite, w > 0, h > 0 else { return }
@@ -94,7 +101,20 @@ public final class MPVSoftwareView: UIView {
         var handedOff = false
         defer { if !handedOff { delivery.signal() } }
         guard let buffer = pool.next(width: width, height: height),
-              CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess else { return }
+              CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess else {
+            // Backpressure is normal for an occasional frame, but report
+            // persistent allocation failure instead of leaving a black view.
+            consecutiveBufferFailures += 1
+            if consecutiveBufferFailures >= 90 {
+                stopped = true
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !self.closed else { return }
+                    self.onRenderError?(-1)
+                }
+            }
+            return
+        }
+        consecutiveBufferFailures = 0
         var locked = true
         defer { if locked { CVPixelBufferUnlockBaseAddress(buffer, []) } }
         guard let pixels = CVPixelBufferGetBaseAddress(buffer) else { return }
@@ -148,6 +168,10 @@ public final class MPVSoftwareView: UIView {
                         }
                     }
                 }
+            } else if let output = self.sampleOutput {
+                let ok = output.present(frame)
+                gate.signal()
+                if !ok { self.onRenderError?(-1) }
             } else {
                 self.layer.contents = frame.makeImage()
                 gate.signal()
@@ -161,6 +185,9 @@ public final class MPVSoftwareView: UIView {
         layer.contents = nil
         metal?.removeFromSuperview()
         metal = nil
+        sampleOutput?.teardown()
+        sampleOutput?.removeFromSuperview()
+        sampleOutput = nil
         timer?.cancel()
         timer = nil
         renderQueue.sync {
