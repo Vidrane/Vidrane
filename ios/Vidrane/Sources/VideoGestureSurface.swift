@@ -12,6 +12,12 @@ struct VideoGestureSurface: ViewModifier {
     let seek: (Double) -> Void
     let toggleControls: () -> Void
     @AppStorage("gestureSeek") private var allowsSeek = true
+    @AppStorage("gestureZoom") private var allowsZoom = true
+    @GestureState private var pinching = false
+    @State private var zoom = 1.0
+    @State private var pinchStart: Double?
+    @State private var pan = CGSize.zero
+    @State private var panStart: CGSize?
     @AppStorage("gestureBrightness") private var allowsBrightness = true
     @AppStorage("gestureVolume") private var allowsVolume = true
     @AppStorage("gestureDoubleTapSeconds") private var doubleTapSeconds = 10.0
@@ -27,12 +33,16 @@ struct VideoGestureSurface: ViewModifier {
     func body(content: Content) -> some View {
         GeometryReader { geometry in
             content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .scaleEffect(zoom)
+                .offset(pan)
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .clipped()
                 .contentShape(Rectangle())
                 .gesture(
                     SpatialTapGesture(count: 2).exclusively(before: TapGesture())
                         .onEnded { tap in
-                            guard active else { return }
+                            guard active, !pinching else { return }
                             switch tap {
                             case .first(let value):
                                 guard allowsSeek, duration.isFinite, duration > 0 else { return }
@@ -46,7 +56,19 @@ struct VideoGestureSurface: ViewModifier {
                     DragGesture(minimumDistance: 12)
                         .updating($dragging) { _, state, _ in state = true }
                         .onChanged { value in
-                            guard active else { return }
+                            guard active, !pinching else { return }
+                            if zoom > 1.001 {
+                                interaction = nil
+                                if panStart == nil { panStart = pan }
+                                let start = panStart ?? .zero
+                                pan = CGSize(
+                                    width: VideoViewportPolicy.offset(Double(start.width + value.translation.width),
+                                        dimension: Double(geometry.size.width), zoom: zoom),
+                                    height: VideoViewportPolicy.offset(Double(start.height + value.translation.height),
+                                        dimension: Double(geometry.size.height), zoom: zoom))
+                                message = nil
+                                return
+                            }
                             let dx = Double(value.translation.width)
                             let dy = Double(value.translation.height)
                             let width = Double(geometry.size.width)
@@ -67,7 +89,8 @@ struct VideoGestureSurface: ViewModifier {
                             switch interaction.action {
                             case .seek:
                                 let target = VideoGesturePolicy.position(interaction.initial, dx: dx, width: width, duration: duration)
-                                message = String(format: "Перемотка: %d:%02d", Int(target / 60), Int(target) % 60)
+                                let seconds = Int(min(target, Double(Int.max / 2)))
+                                message = String(format: "Перемотка: %lld:%02lld", Int64(seconds / 60), Int64(seconds % 60))
                             case .brightness:
                                 let level = VideoGesturePolicy.level(interaction.initial, dy: dy, height: height)
                                 UIScreen.main.brightness = CGFloat(level)
@@ -79,14 +102,48 @@ struct VideoGestureSurface: ViewModifier {
                             }
                         }
                         .onEnded { value in
-                            if active, let interaction, interaction.action == .seek {
+                            if active, !pinching, zoom <= 1.001,
+                               let interaction, interaction.action == .seek {
                                 seek(VideoGesturePolicy.position(interaction.initial, dx: Double(value.translation.width),
                                     width: Double(geometry.size.width), duration: duration))
                             }
                             interaction = nil
+                            panStart = nil
                             message = nil
                         }
                 )
+                .simultaneousGesture(
+                    MagnificationGesture()
+                        .updating($pinching) { _, state, _ in state = true }
+                        .onChanged { value in
+                            guard active, allowsZoom else { return }
+                            interaction = nil
+                            panStart = nil
+                            if pinchStart == nil { pinchStart = zoom }
+                            zoom = VideoViewportPolicy.zoom((pinchStart ?? 1) * Double(value))
+                            clampPan(to: geometry.size)
+                            message = nil
+                        }
+                        .onEnded { _ in
+                            pinchStart = nil
+                            if zoom < 1.01 { resetViewport() }
+                            else { clampPan(to: geometry.size) }
+                        }
+                )
+                .overlay(alignment: .topTrailing) {
+                    if zoom > 1.001 {
+                        Button { resetViewport() } label: {
+                            Label(String(format: "%.1f×", zoom), systemImage: "arrow.counterclockwise")
+                                .font(.caption.monospacedDigit())
+                                .padding(9)
+                                .background(.ultraThinMaterial, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.white)
+                        .accessibilityLabel("Сбросить увеличение видео")
+                        .padding(10)
+                    }
+                }
                 .overlay(alignment: .center) {
                     if let message {
                         Text(message).font(.callout.monospacedDigit())
@@ -97,12 +154,32 @@ struct VideoGestureSurface: ViewModifier {
                 .onChange(of: dragging) { value in
                     if !value {
                         interaction = nil
+                        panStart = nil
                         message = nil
                     }
                 }
+                .onChange(of: pinching) { value in
+                    if !value { pinchStart = nil }
+                }
+                .onChange(of: geometry.size) { size in clampPan(to: size) }
+                .onChange(of: allowsZoom) { value in if !value { resetViewport() } }
                 .onChange(of: active) { value in
-                    if !value { interaction = nil; message = nil }
+                    if !value { interaction = nil; message = nil; resetViewport() }
                 }
         }
+    }
+
+    private func clampPan(to size: CGSize) {
+        pan = CGSize(width: VideoViewportPolicy.offset(Double(pan.width),
+                        dimension: Double(size.width), zoom: zoom),
+                     height: VideoViewportPolicy.offset(Double(pan.height),
+                        dimension: Double(size.height), zoom: zoom))
+    }
+
+    private func resetViewport() {
+        zoom = 1
+        pan = .zero
+        pinchStart = nil
+        panStart = nil
     }
 }

@@ -6,6 +6,7 @@ struct SettingsView: View {
     @AppStorage("playbackRate") private var playbackRate = 1.0
     @AppStorage("backgroundAudio") private var backgroundAudio = true
     @AppStorage("gestureSeek") private var gestureSeek = true
+    @AppStorage("gestureZoom") private var gestureZoom = true
     @AppStorage("gestureBrightness") private var gestureBrightness = true
     @AppStorage("gestureVolume") private var gestureVolume = true
     @AppStorage("gestureDoubleTapSeconds") private var gestureDoubleTapSeconds = 10.0
@@ -107,6 +108,7 @@ struct SettingsView: View {
 
             Section {
                 Toggle("Горизонтальная перемотка и двойное касание", isOn: $gestureSeek)
+                Toggle("Масштабирование двумя пальцами", isOn: $gestureZoom)
                 Toggle("Яркость слева", isOn: $gestureBrightness)
                 Toggle("Громкость плеера справа", isOn: $gestureVolume)
                 Picker("Шаг двойного касания", selection: $gestureDoubleTapSeconds) {

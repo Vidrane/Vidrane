@@ -19,6 +19,13 @@ struct VideoGestureSmoke {
         precondition(VideoGesturePolicy.position(100, dx: 400, width: 400, duration: 1000) == 220)
         precondition(VideoGesturePolicy.position(3, dx: -400, width: 400, duration: 40) == 0)
         precondition(VideoGesturePolicy.position(39, dx: 400, width: 400, duration: 40) == 40)
-        print("Gesture direction, dead zone, disabled actions, levels and bounded seek passed")
+        precondition(VideoViewportPolicy.zoom(0.5) == 1)
+        precondition(VideoViewportPolicy.zoom(10) == 4)
+        precondition(VideoViewportPolicy.zoom(.nan) == 1)
+        precondition(VideoViewportPolicy.offset(500, dimension: 400, zoom: 2) == 200)
+        precondition(VideoViewportPolicy.offset(-500, dimension: 400, zoom: 2) == -200)
+        precondition(VideoViewportPolicy.offset(30, dimension: 400, zoom: 1) == 0)
+        precondition(VideoViewportPolicy.offset(30, dimension: 0, zoom: 4) == 0)
+        print("Gesture direction, bounded seek, viewport zoom and pan checks passed")
     }
 }

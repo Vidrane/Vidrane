@@ -32,3 +32,15 @@ enum VideoGesturePolicy {
         return min(duration, max(0, initial + dx / width * span))
     }
 }
+
+enum VideoViewportPolicy {
+    static func zoom(_ value: Double) -> Double {
+        value.isFinite ? min(4, max(1, value)) : 1
+    }
+
+    static func offset(_ value: Double, dimension: Double, zoom scale: Double) -> Double {
+        guard value.isFinite, dimension.isFinite, dimension > 0 else { return 0 }
+        let bound = dimension * (zoom(scale) - 1) / 2
+        return min(bound, max(-bound, value))
+    }
+}
