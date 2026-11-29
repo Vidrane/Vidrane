@@ -225,6 +225,16 @@ final class VidraneMPVSession: ObservableObject {
         else { savePosition() }
     }
 
+    func gestureVolume() -> Double {
+        guard started, isCurrent() else { return 0 }
+        return min(1, max(0, core.volume / 100))
+    }
+
+    func setGestureVolume(_ value: Double) {
+        guard started, isCurrent(), value.isFinite else { return }
+        core.volume = min(1, max(0, value)) * 100
+    }
+
     func skip(_ seconds: Double) {
         seek(to: elapsed + seconds)
     }
@@ -521,29 +531,18 @@ struct VidraneMPVPlaybackView: View {
             .padding(12)
 
             ZStack {
-                GeometryReader { geometry in
-                    MPVRenderSurface(session: session)
-                        .background(.black)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .contentShape(Rectangle())
-                        .gesture(
-                            SpatialTapGesture(count: 2)
-                                .exclusively(before: TapGesture())
-                                .onEnded { gesture in
-                                    switch gesture {
-                                    case .first(let doubleTap):
-                                        session.skip(
-                                            doubleTap.location.x < geometry.size.width / 2
-                                                ? -10 : 10
-                                        )
-                                    case .second:
-                                        withAnimation(.easeInOut(duration: 0.18)) {
-                                            showControls.toggle()
-                                        }
-                                    }
-                                }
-                        )
-                }
+                MPVRenderSurface(session: session)
+                    .background(.black)
+                    .modifier(VideoGestureSurface(
+                        elapsed: session.elapsed, duration: session.duration,
+                        active: session.isCurrent() && session.errorMessage == nil,
+                        volume: session.gestureVolume,
+                        setVolume: session.setGestureVolume,
+                        seek: { session.seek(to: $0) },
+                        toggleControls: {
+                            withAnimation(.easeInOut(duration: 0.18)) { showControls.toggle() }
+                        }
+                    ))
 
                 if session.operationState.showsProgress {
                     ProgressView()

@@ -248,29 +248,21 @@ struct PlaybackView: View {
 
     private var customPlayer: some View {
         ZStack {
-            GeometryReader { dimensions in
-                VidraneVideoSurface(
-                    player: player,
-                    gravity: (VideoScaling(rawValue: videoScaling) ?? .fit).gravity,
-                    pictureInPicture: pictureInPicture
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .gesture(
-                    SpatialTapGesture(count: 2)
-                        .exclusively(before: TapGesture())
-                        .onEnded { gesture in
-                            switch gesture {
-                            case .first(let tap):
-                                skip(seconds: tap.location.x < dimensions.size.width / 2 ? -10 : 10)
-                            case .second:
-                                withAnimation(.easeInOut(duration: 0.18)) {
-                                    showingControls.toggle()
-                                }
-                            }
-                        }
-                )
-            }
+            VidraneVideoSurface(
+                player: player,
+                gravity: (VideoScaling(rawValue: videoScaling) ?? .fit).gravity,
+                pictureInPicture: pictureInPicture
+            )
+            .modifier(VideoGestureSurface(
+                elapsed: elapsed, duration: duration,
+                active: isCurrent() && playbackError == nil,
+                volume: { Double(player.volume) },
+                setVolume: { player.volume = Float($0) },
+                seek: { seek(to: $0) },
+                toggleControls: {
+                    withAnimation(.easeInOut(duration: 0.18)) { showingControls.toggle() }
+                }
+            ))
 
             if showingControls {
                 VStack {

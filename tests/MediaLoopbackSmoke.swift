@@ -4,6 +4,8 @@ private actor MockRemote: RemoteMediaBytes {
     nonisolated let length: Int64 = 300_000
     private var calls = 0
     private var closed = false
+    private var failAt: Int64?
+    func interrupt(at offset: Int64?) { failAt = offset }
 
     func read(offset: Int64, count: Int) async throws -> Data {
         guard !closed, count > 0, count <= 128 * 1024,
@@ -11,6 +13,7 @@ private actor MockRemote: RemoteMediaBytes {
             throw URLError(.cannotDecodeContentData)
         }
         calls += 1
+        if let failAt, offset >= failAt { throw URLError(.networkConnectionLost) }
         return Data((offset..<(offset + Int64(count))).map { UInt8($0 % 251) })
     }
 
@@ -53,6 +56,9 @@ struct MediaLoopbackSmoke {
         precondition(suffix.0 == Data((299984..<300000).map { UInt8($0 % 251) }))
         let invalid = try await request(relay.url, "bytes=300000-")
         precondition(invalid.1.statusCode == 416)
+        precondition(invalid.1.value(forHTTPHeaderField: "Content-Range") == "bytes */300000")
+        let signed = try await request(relay.url, "bytes=+1-2")
+        precondition(signed.1.statusCode == 416)
         let multiple = try await request(relay.url, "bytes=0-1,5-6")
         precondition(multiple.1.statusCode == 416)
         let invalidURL = relay.url.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("invalid/file.mkv")
@@ -61,6 +67,21 @@ struct MediaLoopbackSmoke {
         let full = try await request(relay.url)
         precondition(full.1.statusCode == 200)
         precondition(full.0 == Data((0..<300000).map { UInt8($0 % 251) }))
-        print("Loopback HTTP Range integration checks passed")
+        // A failure after the first body chunk must terminate the response,
+        // not append a second HTTP error header or report a complete body.
+        await source.interrupt(at: 128 * 1024)
+        do {
+            let broken = try await request(relay.url)
+            precondition(broken.0.count < 300000, "truncated body accepted as complete")
+            precondition(broken.0 == Data((0..<broken.0.count).map { UInt8($0 % 251) }))
+        } catch {
+            // URLSession normally rejects an incomplete Content-Length.
+            print("Interrupted response rejected by URLSession")
+        }
+        await source.interrupt(at: nil)
+        let recovered = try await request(relay.url, "bytes=131072-131103")
+        precondition(recovered.1.statusCode == 206)
+        precondition(recovered.0 == Data((131072..<131104).map { UInt8($0 % 251) }))
+        print("Loopback HTTP Range, interrupted body and recovery checks passed")
     }
 }

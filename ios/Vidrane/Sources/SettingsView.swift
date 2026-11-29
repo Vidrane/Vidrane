@@ -5,6 +5,10 @@ struct SettingsView: View {
     @AppStorage("keepScreenOn") private var keepScreenOn = true
     @AppStorage("playbackRate") private var playbackRate = 1.0
     @AppStorage("backgroundAudio") private var backgroundAudio = true
+    @AppStorage("gestureSeek") private var gestureSeek = true
+    @AppStorage("gestureBrightness") private var gestureBrightness = true
+    @AppStorage("gestureVolume") private var gestureVolume = true
+    @AppStorage("gestureDoubleTapSeconds") private var gestureDoubleTapSeconds = 10.0
     @AppStorage("playerPresentation") private var playerPresentation = PlayerPresentation.vidrane.rawValue
     @AppStorage("resumePlayback") private var resumePlayback = true
     @AppStorage("resumeMode") private var storedResumeMode = ""
@@ -99,6 +103,19 @@ struct SettingsView: View {
                 Text("Декодер видео и аудио")
             } footer: {
                 Text("В обеих основных IPA доступен libmpv. Автоматический режим проверяет совместимость локального файла с AVFoundation и при необходимости выбирает libmpv. Для сетевых источников учитываются возможности конкретного подключения. Проверка не гарантирует декодирование всех кадров. Принудительный libmpv показывает собственные элементы управления Vidrane, поскольку системный Apple Player не работает с libmpv. Изменение аппаратного декодирования применяется к следующему видео.")
+            }
+
+            Section {
+                Toggle("Горизонтальная перемотка и двойное касание", isOn: $gestureSeek)
+                Toggle("Яркость слева", isOn: $gestureBrightness)
+                Toggle("Громкость плеера справа", isOn: $gestureVolume)
+                Picker("Шаг двойного касания", selection: $gestureDoubleTapSeconds) {
+                    ForEach([5.0, 10.0, 15.0, 30.0, 60.0], id: \.self) { seconds in
+                        Text("\(Int(seconds)) с").tag(seconds)
+                    }
+                }
+            } header: { Text("Жесты Vidrane") } footer: {
+                Text("Жесты работают в собственном интерфейсе Vidrane. Вертикальный жест справа меняет громкость медиадвижка, а не системную громкость iOS.")
             }
 
             Section("Внешние субтитры") {

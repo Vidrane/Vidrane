@@ -170,8 +170,14 @@ final class MediaLoopbackRelay {
     }
 
     private func sendError(_ code: Int, to connection: NWConnection) async {
-        let response = "HTTP/1.1 \(code) Error\r\nConnection: close\r\nContent-Length: 0\r\nCache-Control: no-store\r\n\r\n"
+        let range = code == 416 ? "Content-Range: bytes */\(length)\r\n" : ""
+        let response = "HTTP/1.1 \(code) Error\r\nConnection: close\r\nContent-Length: 0\r\n\(range)Cache-Control: no-store\r\n\r\n"
         try? await send(Data(response.utf8), to: connection)
+    }
+
+    private func decimal(_ text: Substring) -> Int64? {
+        guard !text.isEmpty, text.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }) else { return nil }
+        return Int64(text)
     }
 
     private func serve(_ connection: NWConnection) async {
@@ -211,16 +217,16 @@ final class MediaLoopbackRelay {
                 let pieces = value.split(separator: "-", omittingEmptySubsequences: false)
                 guard pieces.count == 2 else { throw RelayError.invalidRange }
                 if pieces[0].isEmpty {
-                    guard let suffix = Int64(pieces[1]), suffix > 0 else {
+                    guard let suffix = decimal(pieces[1]), suffix > 0 else {
                         throw RelayError.invalidRange
                     }
                     start = max(0, length - suffix)
                 } else {
-                    guard let offset = Int64(pieces[0]), offset >= 0,
+                    guard let offset = decimal(pieces[0]), offset >= 0,
                           offset < length else { throw RelayError.invalidRange }
                     start = offset
                     if !pieces[1].isEmpty {
-                        guard let desiredEnd = Int64(pieces[1]), desiredEnd >= start else {
+                        guard let desiredEnd = decimal(pieces[1]), desiredEnd >= start else {
                             throw RelayError.invalidRange
                         }
                         end = min(end, desiredEnd)
