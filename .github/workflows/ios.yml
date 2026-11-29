@@ -40,6 +40,8 @@ jobs:
           /tmp/vidrane-resume-smoke
           swiftc ios/Vidrane/Sources/VideoGesturePolicy.swift ios/Vidrane/Sources/VideoGeometry.swift tests/VideoGestureSmoke.swift -o /tmp/vidrane-gesture-smoke
           /tmp/vidrane-gesture-smoke
+          swiftc ios/Vidrane/Sources/PlaybackSegment.swift tests/PlaybackSegmentSmoke.swift -o /tmp/vidrane-segment-smoke
+          /tmp/vidrane-segment-smoke
       - name: AVFoundation asset compatibility smoke
         if: matrix.profile == 'Personal'
         run: |

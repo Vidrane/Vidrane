@@ -10,6 +10,7 @@ final class PlaybackQueueController: ObservableObject {
     @Published var errorMessage: String?
     @Published private(set) var skippedCount = 0
     @Published var videoOrientation = VideoOrientation()
+    @Published var segment = PlaybackSegment()
     private let items: [LocalMedia]
 
     init(request: PlaybackRequest) {
@@ -34,6 +35,7 @@ final class PlaybackQueueController: ObservableObject {
                 skippedCount += skipped
                 order = updated
                 videoOrientation = VideoOrientation()
+                segment.clear()
                 current = next
                 return
             } catch {

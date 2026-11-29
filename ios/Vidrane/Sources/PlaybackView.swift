@@ -40,6 +40,7 @@ struct PlaybackView: View {
     @State private var playing = false
     @State private var desiredPlaying = true
     @State private var seekState = PlaybackSeek()
+    @State private var segmentObserver: Any?
     @State private var seekError: String?
     @State private var failureReported = false
     @State private var initialResume = false
@@ -129,6 +130,7 @@ struct PlaybackView: View {
         .onReceive(progressTicker) { _ in
             updateProgress()
         }
+        .onChange(of: queue.segment) { _ in installSegmentObserver() }
         .onChange(of: scenePhase) { phase in
             if phase != .active { saveCheckpoint() }
             if phase == .background && !backgroundAudio {
@@ -155,6 +157,13 @@ struct PlaybackView: View {
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { message in
             guard isCurrent(), !reachedEnd, let ended = message.object as? AVPlayerItem,
                   ended === player.currentItem else { return }
+            if let start = queue.segment.range?.lowerBound, !seekState.failed {
+                guard seekState.pending == nil else { return }
+                desiredPlaying = true
+                initialResume = true
+                issueSeek(start, item: ended)
+                return
+            }
             reachedEnd = true
             operationState = .finished
             watchHistory.remove(url: request.url)
@@ -376,6 +385,8 @@ struct PlaybackView: View {
                         }
                     }
                     VideoOrientationMenu(orientation: $queue.videoOrientation)
+                    PlaybackSegmentMenu(segment: $queue.segment, position: elapsed, duration: duration,
+                        canMark: operationState.permitsCheckpoint && seekState.permitsCheckpoint)
                 } label: {
                     Image(systemName: "aspectratio")
                 }
@@ -596,6 +607,7 @@ struct PlaybackView: View {
             item = AVPlayerItem(url: request.url)
         }
         player.replaceCurrentItem(with: item)
+        installSegmentObserver()
         loadTracks(for: item)
         if desiredPlaying && !initialResume { playAtEffectiveRate() }
         updateProgress()
@@ -605,6 +617,7 @@ struct PlaybackView: View {
         if isCurrent() { saveCheckpoint() }
         trackTask?.cancel()
         trackTask = nil
+        removeSegmentObserver()
         seekState.cancel()
         player.currentItem?.cancelPendingSeeks()
         player.pause()
@@ -634,6 +647,7 @@ struct PlaybackView: View {
             seekingToResume = false
             initialResume = false
             desiredPlaying = player.timeControlStatus != .paused
+            queue.segment.clear()
             seekError = "Превышено время ожидания перемотки."
         }
         operationState = OperationState.playback(
@@ -682,6 +696,10 @@ struct PlaybackView: View {
         let length = item.duration.seconds
         duration = length.isFinite && length > 0 ? length : 0
         playing = player.timeControlStatus == .playing
+        if queue.segment.shouldLoop(position: current, playing: playing,
+            seeking: waitingToResume || seekingToResume || seekState.pending != nil || seekState.failed) {
+            repeatSegment()
+        }
         if !waitingToResume && !seekingToResume && !interruption.interrupted {
             desiredPlaying = player.timeControlStatus != .paused
         }
@@ -690,6 +708,35 @@ struct PlaybackView: View {
             Date().timeIntervalSince(lastCheckpointAt) >= 5 {
             saveCheckpoint()
         }
+    }
+
+    private func removeSegmentObserver() {
+        if let observer = segmentObserver {
+            player.removeTimeObserver(observer)
+            segmentObserver = nil
+        }
+    }
+
+    private func installSegmentObserver() {
+        removeSegmentObserver()
+        guard isCurrent(), player.currentItem != nil, let end = queue.segment.end else { return }
+        segmentObserver = player.addBoundaryTimeObserver(
+            forTimes: [NSValue(time: CMTime(seconds: end, preferredTimescale: 600))], queue: .main
+        ) {
+            Task { @MainActor in
+                guard isCurrent(), let range = queue.segment.range, range.upperBound == end,
+                      player.currentTime().seconds >= end - 0.15 else { return }
+                repeatSegment()
+            }
+        }
+    }
+
+    private func repeatSegment() {
+        guard isCurrent(), let item = player.currentItem, item.status == .readyToPlay,
+              let start = queue.segment.range?.lowerBound,
+              seekState.permitsCheckpoint, !waitingToResume, !seekingToResume,
+              desiredPlaying, !interruption.interrupted else { return }
+        issueSeek(start, item: item)
     }
 
     private func snapshot() -> PlaybackHandoff {
@@ -798,7 +845,10 @@ struct PlaybackView: View {
                         playAtEffectiveRate()
                     }
                 }
-                if !completed { seekError = "Не удалось завершить перемотку." }
+                if !completed {
+                    queue.segment.clear()
+                    seekError = "Не удалось завершить перемотку."
+                }
             }
         }
     }

@@ -30,6 +30,8 @@ final class VidraneMPVSession: ObservableObject {
     private var desiredPaused = false
     private var interruption = AudioInterruptionPolicy()
     private var trackPreferences = PlaybackTrackPreferences()
+    private var segment = PlaybackSegment()
+    @Published var segmentError: String?
     @Published private(set) var effectiveRate = 1.0
     @Published var speedError: String?
     @Published var seekError: String?
@@ -128,6 +130,7 @@ final class VidraneMPVSession: ObservableObject {
             updateSourceSize()
             applyScaling(VideoScaling(rawValue: UserDefaults.standard.string(forKey: "videoScaling") ?? "") ?? .fit)
             restoreTrackPreferences()
+            applySegment()
             if initialResume {
                 seek(to: initialTarget)
             } else if desiredPaused {
@@ -292,6 +295,27 @@ final class VidraneMPVSession: ObservableObject {
             desiredPaused = true
             core.pause()
             isPaused = true
+        }
+    }
+
+    func setSegment(_ value: PlaybackSegment) {
+        guard isCurrent() else { return }
+        segment = value
+        if started && fileReady { applySegment() }
+    }
+
+    private func applySegment() {
+        guard started, isCurrent(), fileReady else { return }
+        // Disable B first so replacing a region cannot trigger an old loop.
+        _ = core.setPropertyString("ab-loop-b", "no")
+        _ = core.setPropertyString("ab-loop-a", "no")
+        guard let range = segment.range else { return }
+        let a = core.setPropertyDouble("ab-loop-a", range.lowerBound)
+        let b = core.setPropertyDouble("ab-loop-b", range.upperBound)
+        if a < 0 || b < 0 {
+            _ = core.setPropertyString("ab-loop-b", "no")
+            _ = core.setPropertyString("ab-loop-a", "no")
+            segmentError = "libmpv не смог включить повтор A–B."
         }
     }
 
@@ -596,6 +620,15 @@ struct VidraneMPVPlaybackView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(.black)
+        .onAppear { session.setSegment(queue.segment) }
+        .onChange(of: queue.segment) { segment in session.setSegment(segment) }
+        .onChange(of: session.segmentError) { error in
+            if let error, session.isCurrent() {
+                queue.segment.clear()
+                queue.errorMessage = error
+                session.segmentError = nil
+            }
+        }
         .onReceive(ticker) { _ in session.tick() }
         .onChange(of: scenePhase) { phase in
             session.sceneChanged(phase, allowBackgroundAudio: backgroundAudio)
@@ -713,6 +746,8 @@ struct VidraneMPVPlaybackView: View {
                         }
                     }
                     VideoOrientationMenu(orientation: $queue.videoOrientation)
+                    PlaybackSegmentMenu(segment: $queue.segment, position: session.elapsed,
+                        duration: session.duration, canMark: session.operationState.permitsCheckpoint)
                 } label: {
                     Image(systemName: "aspectratio")
                 }
