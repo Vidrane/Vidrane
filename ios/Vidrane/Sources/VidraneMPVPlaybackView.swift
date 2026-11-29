@@ -38,6 +38,11 @@ final class VidraneMPVSession: ObservableObject {
     @Published var speedError: String?
     @Published var seekError: String?
 
+    @Published private(set) var adjustments: [VideoAdjustment: Double] = [:]
+    @Published private(set) var deinterlace: Bool?
+    @Published private(set) var diagnostics = VideoDiagnostics()
+    @Published var processingError: String?
+    private var lastDiagnosticsAt = 0.0
     @Published private(set) var sourceSize = CGSize.zero
     @Published private(set) var elapsed: Double = 0
     @Published private(set) var duration: Double = 0
@@ -130,6 +135,7 @@ final class VidraneMPVSession: ObservableObject {
             errorMessage = nil
             tracks = core.trackList()
             updateSourceSize()
+            refreshVideoProcessing()
             applyScaling(VideoScaling(rawValue: UserDefaults.standard.string(forKey: "videoScaling") ?? "") ?? .fit)
             restoreTrackPreferences()
             applySegment()
@@ -179,6 +185,9 @@ final class VidraneMPVSession: ObservableObject {
         if seekState.pending == nil, let position, position.isFinite && position >= 0 { elapsed = position }
         duration = length.isFinite && length > 0 ? length : 0
         if sourceSize == .zero { updateSourceSize() }
+        if fileReady && ProcessInfo.processInfo.systemUptime - lastDiagnosticsAt >= 2 {
+            refreshDiagnostics()
+        }
         isPaused = initialResume ? desiredPaused : core.isPaused
         // mpv exposes demuxer-cache-state separately. This flag follows
         // actual playback pause state, not network connection activity.
@@ -357,6 +366,67 @@ final class VidraneMPVSession: ObservableObject {
             _ = core.setPropertyString("ab-loop-a", "no")
             segmentError = "libmpv не смог включить повтор A–B."
         }
+    }
+
+    func refreshVideoProcessing() {
+        guard started, isCurrent(), fileReady else { return }
+        var available: [VideoAdjustment: Double] = [:]
+        for adjustment in VideoAdjustment.allCases {
+            if let value = core.getPropertyDouble(adjustment.rawValue), value.isFinite {
+                available[adjustment] = value
+            }
+        }
+        adjustments = available
+        deinterlace = core.getPropertyBool("deinterlace")
+        refreshDiagnostics()
+    }
+
+    func setAdjustment(_ adjustment: VideoAdjustment, value: Double) {
+        guard started, isCurrent(), fileReady, adjustments[adjustment] != nil,
+              value.isFinite else { return }
+        let desired = VideoAdjustment.bounded(value)
+        let status = core.setPropertyDouble(adjustment.rawValue, desired)
+        if status >= 0, let actual = core.getPropertyDouble(adjustment.rawValue), actual.isFinite,
+           abs(actual - desired) < 0.5 {
+            adjustments[adjustment] = actual
+            processingError = nil
+        } else {
+            adjustments.removeValue(forKey: adjustment)
+            processingError = "Движок отклонил параметр «\(adjustment.title)»."
+        }
+    }
+
+    func resetAdjustments() {
+        for adjustment in VideoAdjustment.allCases where adjustments[adjustment] != nil {
+            setAdjustment(adjustment, value: 0)
+        }
+    }
+
+    func setDeinterlace(_ value: Bool) {
+        guard started, isCurrent(), fileReady, deinterlace != nil else { return }
+        let status = core.setPropertyString("deinterlace", value ? "yes" : "no")
+        if status >= 0, core.getPropertyBool("deinterlace") == value {
+            deinterlace = value
+            processingError = nil
+        } else {
+            deinterlace = nil
+            processingError = "Движок отклонил деинтерлейсинг."
+        }
+    }
+
+    private func refreshDiagnostics() {
+        guard started, isCurrent(), fileReady else { return }
+        lastDiagnosticsAt = ProcessInfo.processInfo.systemUptime
+        let current = VideoDiagnostics(
+            codec: core.getPropertyString("video-codec"),
+            pixelFormat: core.getPropertyString("video-params/pixelformat"),
+            matrix: core.getPropertyString("video-params/colormatrix"),
+            primaries: core.getPropertyString("video-params/primaries"),
+            transfer: core.getPropertyString("video-params/gamma"),
+            hardwareDecoder: core.getPropertyString("hwdec-current"),
+            decoderRequested: core.getPropertyString("hwdec")
+        )
+        if current != diagnostics { diagnostics = current }
     }
 
     private func updateSourceSize() {
@@ -585,6 +655,7 @@ struct VidraneMPVPlaybackView: View {
     @State private var lastControlActivity = ProcessInfo.processInfo.systemUptime
     @AppStorage("controlsAutoHideSeconds") private var autoHideSeconds = 0.0
     @State private var pickingSubtitle = false
+    @State private var showVideoProcessing = false
     @State private var scrubbing = false
     @StateObject private var seekPreview = SeekPreview()
     @AppStorage("seekFramePreview") private var seekFramePreview = true
@@ -758,6 +829,9 @@ struct VidraneMPVPlaybackView: View {
             // teardown, so don't destroy mpv while MPVGLView still exists.
             session.tick()
         }
+        .sheet(isPresented: $showVideoProcessing) {
+            MPVVideoProcessingView(session: session)
+        }
         .fileImporter(isPresented: $pickingSubtitle, allowedContentTypes: [.item]) { result in
             switch result {
             case .success(let url):
@@ -852,6 +926,8 @@ struct VidraneMPVPlaybackView: View {
                             }
                         }
                     }
+                    Button("Изображение и декодер…") { showVideoProcessing = true }
+                        .disabled(!session.operationState.permitsCheckpoint)
                     VideoOrientationMenu(orientation: $queue.videoOrientation)
                     PlaybackSegmentMenu(segment: $queue.segment, position: session.elapsed,
                         duration: session.duration, canMark: session.operationState.permitsCheckpoint)

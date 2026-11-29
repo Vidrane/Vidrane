@@ -10,6 +10,9 @@ struct PlaybackView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var interruption = AudioInterruptionPolicy()
     @State private var rateReady = false
+    @State private var showVideoDiagnostics = false
+    @State private var videoDiagnostics = VideoDiagnostics(decoderRequested: "AVFoundation")
+    @State private var diagnosticsTask: Task<Void, Never>?
     @State private var effectiveRate = 1.0
     @State private var temporaryRate: Double?
     @AppStorage("playerPresentation") private var playerPresentation = PlayerPresentation.vidrane.rawValue
@@ -207,6 +210,22 @@ struct PlaybackView: View {
             Button("Остаться на текущей позиции") { acceptCurrentPosition() }
             Button("Закрыть", role: .cancel) { seekError = nil }
         } message: { Text(seekError ?? "") }
+        .sheet(isPresented: $showVideoDiagnostics) {
+            NavigationStack {
+                Form {
+                    VideoDiagnosticsView(diagnostics: videoDiagnostics)
+                    Text("Цветокоррекция и деинтерлейсинг пока доступны только через libmpv.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                .navigationTitle("Информация о видео")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Готово") { showVideoDiagnostics = false }
+                    }
+                }
+            }
+        }
         .fileImporter(
             isPresented: $importingExternalSubtitles,
             allowedContentTypes: [.item]
@@ -444,6 +463,7 @@ struct PlaybackView: View {
                             }
                         }
                     }
+                    Button("Информация о видео…") { showVideoDiagnostics = true }
                     VideoOrientationMenu(orientation: $queue.videoOrientation)
                     PlaybackSegmentMenu(segment: $queue.segment, position: elapsed, duration: duration,
                         canMark: operationState.permitsCheckpoint && seekState.permitsCheckpoint)
@@ -679,6 +699,8 @@ struct PlaybackView: View {
         if isCurrent() { saveCheckpoint() }
         trackTask?.cancel()
         trackTask = nil
+        diagnosticsTask?.cancel()
+        diagnosticsTask = nil
         removeSegmentObserver()
         seekState.cancel()
         player.currentItem?.cancelPendingSeeks()
@@ -731,6 +753,12 @@ struct PlaybackView: View {
 
         if item.status == .readyToPlay && !rateReady {
             rateReady = true
+            diagnosticsTask?.cancel()
+            diagnosticsTask = Task { @MainActor in
+                let info = await NativeVideoDiagnostics.inspect(item.asset)
+                guard !Task.isCancelled, isCurrent(), player.currentItem === item else { return }
+                videoDiagnostics = info
+            }
             updateRate()
             if desiredPlaying && !initialResume && !interruption.interrupted { playAtEffectiveRate() }
         }

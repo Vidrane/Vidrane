@@ -48,6 +48,8 @@ jobs:
           /tmp/vidrane-sleep-smoke
           swiftc ios/Vidrane/Sources/SeekPreviewPolicy.swift tests/SeekPreviewSmoke.swift -o /tmp/vidrane-preview-smoke
           /tmp/vidrane-preview-smoke
+          swiftc ios/Vidrane/Sources/VideoProcessingPolicy.swift tests/VideoProcessingSmoke.swift -o /tmp/vidrane-processing-smoke
+          /tmp/vidrane-processing-smoke
       - name: AVFoundation asset compatibility smoke
         if: matrix.profile == 'Personal'
         run: |
