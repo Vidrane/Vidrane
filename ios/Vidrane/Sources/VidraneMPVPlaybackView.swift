@@ -667,13 +667,14 @@ private struct MPVRenderSurface: UIViewRepresentable {
                     } catch {
                         video.teardown()
                     }
-                case .software:
-                    let video = MPVSoftwareView(core: session.core)
+                case .software, .metal:
+                    let video = MPVSoftwareView(core: session.core,
+                        output: backend == .metal ? .metal : .coreAnimation)
                     do {
                         try video.attachRenderContext()
                         video.onRenderError = { [weak session] _ in
                             guard let session, session.isCurrent() else { return }
-                            session.errorMessage = "Ошибка программного рендеринга libmpv."
+                            session.errorMessage = "Ошибка рендерера: \(backend.title)."
                         }
                         session.load()
                         return video

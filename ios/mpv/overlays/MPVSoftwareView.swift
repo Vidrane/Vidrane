@@ -2,7 +2,12 @@
 // Uses the public software render API, not OpenGL or a second decoder.
 import UIKit
 import CoreGraphics
+import CoreVideo
 import CMPV
+
+public enum MPVPixelOutput {
+    case coreAnimation, metal
+}
 
 public final class MPVSoftwareView: UIView {
     private let renderQueue = DispatchQueue(label: "vidrane.mpv.software", qos: .userInitiated)
@@ -14,15 +19,17 @@ public final class MPVSoftwareView: UIView {
     private var height = 0
     private var dirty = true
     private var stopped = false
-    private var pixels: UnsafeMutableRawPointer?
-    private var capacity = 0
+    private let pool = MPVPixelFramePool()
+    private let output: MPVPixelOutput
+    private var metal: MPVMetalOutput?
     private let delivery = DispatchSemaphore(value: 1)
     // Main-thread-only display lifetime.
     private var closed = false
     public var onRenderError: ((Int32) -> Void)?
 
-    public init(core: MPVCore) {
+    public init(core: MPVCore, output: MPVPixelOutput = .coreAnimation) {
         self.core = core
+        self.output = output
         super.init(frame: .zero)
         backgroundColor = .black
         layer.contentsGravity = .resize
@@ -32,7 +39,12 @@ public final class MPVSoftwareView: UIView {
     public required init?(coder: NSCoder) { fatalError("init(core:) required") }
 
     public func attachRenderContext() throws {
-        guard let handle = core?.handle else { throw MPVError(-1) }
+        guard !closed, let handle = core?.handle else { throw MPVError(-1) }
+        if output == .metal {
+            guard let surface = MPVMetalOutput(frame: bounds) else { throw MPVError(-1) }
+            metal = surface
+            addSubview(surface)
+        }
         let code: Int32 = renderQueue.sync {
             if self.renderContext != nil { return 0 }
             return MPV_RENDER_API_TYPE_SW.withCString { api in
@@ -53,6 +65,7 @@ public final class MPVSoftwareView: UIView {
 
     public override func layoutSubviews() {
         super.layoutSubviews()
+        metal?.frame = bounds
         let w = Double(bounds.width * contentScaleFactor)
         let h = Double(bounds.height * contentScaleFactor)
         guard w.isFinite, h.isFinite, w > 0, h > 0 else { return }
@@ -80,14 +93,14 @@ public final class MPVSoftwareView: UIView {
         guard delivery.wait(timeout: .now()) == .success else { return }
         var handedOff = false
         defer { if !handedOff { delivery.signal() } }
-        let stride = (width * 4 + 63) & ~63
-        let bytes = stride * height
-        if capacity != bytes {
-            pixels?.deallocate()
-            pixels = UnsafeMutableRawPointer.allocate(byteCount: bytes, alignment: 64)
-            capacity = bytes
-        }
-        guard let pixels else { return }
+        guard let buffer = pool.next(width: width, height: height),
+              CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess else { return }
+        var locked = true
+        defer { if locked { CVPixelBufferUnlockBaseAddress(buffer, []) } }
+        guard let pixels = CVPixelBufferGetBaseAddress(buffer) else { return }
+        let stride = CVPixelBufferGetBytesPerRow(buffer)
+        guard stride >= width * 4, stride % 4 == 0,
+              Int(bitPattern: pixels) % 4 == 0 else { return }
         var size: [Int32] = [Int32(width), Int32(height)]
         var rowBytes = stride
         var block: Int32 = 0
@@ -117,22 +130,28 @@ public final class MPVSoftwareView: UIView {
             return
         }
         dirty = false
-        // The next mpv frame may overwrite pixels immediately, so copy once
-        // before handing the image to Core Animation.
-        let copy = Data(bytes: pixels, count: bytes)
-        guard let provider = CGDataProvider(data: copy as CFData),
-              let color = CGColorSpace(name: CGColorSpace.sRGB),
-              let image = CGImage(width: width, height: height, bitsPerComponent: 8,
-                bitsPerPixel: 32, bytesPerRow: stride, space: color,
-                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue |
-                    CGBitmapInfo.byteOrder32Little.rawValue), provider: provider,
-                decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return }
+        MPVPixelFrame.makeOpaque(base: pixels, width: width, height: height, stride: stride)
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        locked = false
+        let frame = MPVPixelFrame(buffer: buffer, hostTime: ProcessInfo.processInfo.systemUptime)
         handedOff = true
         let gate = delivery
         DispatchQueue.main.async { [weak self] in
-            defer { gate.signal() }
-            guard let self, !self.closed else { return }
-            self.layer.contents = image
+            guard let self, !self.closed else { gate.signal(); return }
+            if let metal = self.metal {
+                metal.present(frame) { [weak self] ok in
+                    gate.signal()
+                    if !ok {
+                        DispatchQueue.main.async {
+                            guard let self, !self.closed else { return }
+                            self.onRenderError?(-1)
+                        }
+                    }
+                }
+            } else {
+                self.layer.contents = frame.makeImage()
+                gate.signal()
+            }
         }
     }
 
@@ -140,6 +159,8 @@ public final class MPVSoftwareView: UIView {
         closed = true
         onRenderError = nil
         layer.contents = nil
+        metal?.removeFromSuperview()
+        metal = nil
         timer?.cancel()
         timer = nil
         renderQueue.sync {
@@ -148,9 +169,7 @@ public final class MPVSoftwareView: UIView {
                 mpv_render_context_free(context)
                 renderContext = nil
             }
-            pixels?.deallocate()
-            pixels = nil
-            capacity = 0
+            pool.clear()
         }
     }
 }
