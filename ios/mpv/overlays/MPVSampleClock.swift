@@ -11,8 +11,8 @@ public struct MPVSampleTimeline: Equatable {
     public let seeking: Bool
 
     public init?(position: Double, duration: Double?, rate: Double, seeking: Bool) {
-        guard position.isFinite, position >= 0, position < Double(Int64.max / 600) else { return nil }
-        let length = duration.flatMap { $0.isFinite && $0 > 0 && $0 < Double(Int64.max / 600) ? $0 : nil }
+        guard position.isFinite, position >= 0, position < Double(Int64.max / 1_000_000) else { return nil }
+        let length = duration.flatMap { $0.isFinite && $0 > 0 && $0 < Double(Int64.max / 1_000_000) ? $0 : nil }
         self.duration = length
         self.position = length.map { min(position, $0) } ?? position
         self.rate = seeking ? 0 : (rate.isFinite ? min(4, max(0, rate)) : 0)
@@ -58,7 +58,7 @@ final class MPVSampleClock {
         guard let timeline, !timeline.seeking else { return nil }
         let current = CMTimebaseGetTime(timebase).seconds
         guard current.isFinite else { return nil }
-        return min(timeline.duration ?? Double(Int64.max / 600) - 1, max(0, current))
+        return min(timeline.duration ?? Double(Int64.max / 1_000_000) - 1, max(0, current))
     }
 
     func stop() { CMTimebaseSetRate(timebase, rate: 0); timeline = nil }

@@ -21,18 +21,24 @@ final class MPVSampleBufferOutput: UIView {
     }
     required init?(coder: NSCoder) { fatalError("init(frame:) required") }
 
-    func updateTimeline(_ timeline: MPVSampleTimeline) {
-        if clock?.update(timeline) == true {
-            displayLayer.flushAndRemoveImage()
-        }
+    /// Return whether a fresh frame is required even for paused video.
+    func updateTimeline(_ timeline: MPVSampleTimeline) -> Bool {
+        let discontinuity = clock?.update(timeline) == true
+        if discontinuity { displayLayer.flushAndRemoveImage() }
+        return discontinuity && !timeline.seeking
     }
 
     func present(_ frame: MPVPixelFrame) -> MPVFrameResult {
         if displayLayer.status == .failed { return .failed }
         // Never queue unbounded sample buffers if the display is hidden or slow.
         guard displayLayer.isReadyForMoreMediaData else { return .skipped }
-        if clock?.timeline?.seeking == true { return .skipped }
-        guard let sample = frame.makeImmediateSample(presentationSeconds: clock?.presentationSeconds)
+        // Do not mix host-time and media-time samples on a clocked layer.
+        let timestamp: Double?
+        if let clock {
+            guard let seconds = clock.presentationSeconds else { return .skipped }
+            timestamp = seconds
+        } else { timestamp = nil }
+        guard let sample = frame.makeImmediateSample(presentationSeconds: timestamp)
             else { return .failed }
         displayLayer.enqueue(sample)
         return displayLayer.status == .failed ? .failed : .submitted
