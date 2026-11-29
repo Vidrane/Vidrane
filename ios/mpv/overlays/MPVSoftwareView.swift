@@ -43,7 +43,7 @@ public final class MPVSoftwareView: UIView {
     public func attachRenderContext() throws {
         guard !closed, let handle = core?.handle else { throw MPVError(-1) }
         if output == .metal {
-            guard let surface = MPVMetalOutput(frame: bounds) else { throw MPVError(-1) }
+            guard let surface = MPVMetalOutput(surfaceFrame: bounds) else { throw MPVError(-1) }
             metal = surface
             addSubview(surface)
         } else if output == .sampleBuffer {

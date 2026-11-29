@@ -9,7 +9,7 @@ final class MPVMetalOutput: MTKView {
     private let imageContext: CIContext
     private let color = CGColorSpace(name: CGColorSpace.sRGB)!
 
-    init?(frame: CGRect) {
+    init?(surfaceFrame frame: CGRect) {
         guard let device = MTLCreateSystemDefaultDevice(),
               let commands = device.makeCommandQueue() else { return nil }
         self.commands = commands
