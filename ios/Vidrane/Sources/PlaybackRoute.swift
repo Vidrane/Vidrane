@@ -33,6 +33,7 @@ struct PlaybackRoute: Equatable {
     private(set) var automaticFallbackUsed = false
     private(set) var rendererOverride: MPVRendererPreference?
     private(set) var rendererState: MPVRendererState?
+    private(set) var rendererRecoveryUsed = false
     let compatible: Set<PlaybackBackend>
 
     init(backend: PlaybackBackend, compatible: Set<PlaybackBackend>,
@@ -44,8 +45,11 @@ struct PlaybackRoute: Equatable {
     }
 
     mutating func restartRenderer(from generation: UUID, preference: MPVRendererPreference,
-                                  snapshot: PlaybackHandoff, state: MPVRendererState? = nil) -> Bool {
-        guard self.generation == generation, backend == .libmpv else { return false }
+                                  snapshot: PlaybackHandoff, state: MPVRendererState? = nil,
+                                  automatic: Bool = false) -> Bool {
+        guard self.generation == generation, backend == .libmpv,
+              !automatic || !rendererRecoveryUsed else { return false }
+        if automatic { rendererRecoveryUsed = true }
         rendererOverride = preference
         rendererState = state
         handoff = snapshot

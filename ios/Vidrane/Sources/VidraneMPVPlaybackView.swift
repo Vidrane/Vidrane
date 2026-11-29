@@ -49,7 +49,7 @@ final class VidraneMPVSession: ObservableObject {
     let rendererPreference: MPVRendererPreference
     @Published private(set) var performance = VideoPerformanceMetrics()
     var canRestartRenderer: Bool {
-        !initialResume && seekState.pending == nil && (fileReady || errorMessage != nil)
+        rendererFailed || (!initialResume && seekState.pending == nil && (fileReady || errorMessage != nil))
     }
     private let initialRendererState: MPVRendererState?
     private var importedSubtitles: [(lease: ImportedSubtitleLease, id: Int64)] = []
@@ -61,8 +61,16 @@ final class VidraneMPVSession: ObservableObject {
     @Published private(set) var isBuffering = false
     @Published private(set) var tracks: [MPVTrack] = []
     @Published var errorMessage: String?
+    @Published private(set) var rendererFailed = false
+
+    func reportRendererFailure(_ backend: MPVRendererBackend) {
+        guard started, isCurrent(), !rendererFailed else { return }
+        rendererFailed = true
+        errorMessage = "Ошибка рендерера: \(backend.title)."
+    }
 
     private var started = false
+    private var coreShutdown = false
     private var playbackLoaded = false
     @Published private var fileReady = false
     @Published private var reachedEnd = false
@@ -181,6 +189,7 @@ final class VidraneMPVSession: ObservableObject {
             }
         case .shutdown:
             isPaused = true
+            coreShutdown = true
             if !reachedEnd { errorMessage = "Сеанс libmpv неожиданно завершён." }
         case .seek:
             seekState.markSeeking()
@@ -193,7 +202,7 @@ final class VidraneMPVSession: ObservableObject {
     }
 
     func tick() {
-        guard started, isCurrent() else { return }
+        guard started, !coreShutdown, isCurrent() else { return }
         let position = core.timePosition
         let length = core.duration ?? 0
         let wasPending = seekState.pending != nil
@@ -643,7 +652,7 @@ final class VidraneMPVSession: ObservableObject {
     }
 
     func captureRendererState() -> MPVRendererState {
-        guard started, fileReady else { return initialRendererState ?? .init() }
+        guard started, !coreShutdown, fileReady else { return initialRendererState ?? .init() }
         let current = core.trackList()
         let selected = current.first(where: { $0.type == .sub && $0.isSelected })
         let imported = importedSubtitles.first(where: { $0.id == selected?.id })?.lease
@@ -711,10 +720,13 @@ final class VidraneMPVSession: ObservableObject {
     func snapshot() -> PlaybackHandoff {
         let saved = (UserDefaults.standard.object(forKey: "resumePlayback") as? Bool ?? true)
             ? WatchHistory.shared.checkpoint(for: request.url) : nil
-        let current = started ? core.timePosition : nil
+        let current = started && !coreShutdown ? core.timePosition : nil
         let actual = current.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } ?? elapsed
-        let position = seekState.pending?.target ?? (initialResume ? initialTarget :
-            fileReady ? actual : handoff?.position ?? saved?.seconds ?? 0)
+        // Unknown-duration streams may not be seekable (for example live
+        // HLS). Reopen at the stream's live/default position instead.
+        let position = request.url.isFileURL || request.remoteRelay != nil || duration > 0
+            ? (seekState.pending?.target ?? (initialResume ? initialTarget :
+                fileReady ? actual : handoff?.position ?? saved?.seconds ?? 0)) : 0
         return PlaybackHandoff(position: position,
             paused: interruption.interrupted || (initialResume ? desiredPaused : fileReady ? isPaused : handoff?.paused ?? false),
             rate: started ? PlaybackRatePolicy.requested(UserDefaults.standard.double(forKey: "playbackRate")) : handoff?.rate ?? 1,
@@ -722,18 +734,15 @@ final class VidraneMPVSession: ObservableObject {
     }
 
     func finish() {
-        guard started else {
-            request.remoteRelay?.stop()
-            return
-        }
+        guard started else { return }
         tick()
         savePosition()
         started = false
         sink.receive = nil
         core.delegate = nil
-        core.stop()
+        if !coreShutdown { core.stop() }
         core.destroy()
-        request.remoteRelay?.stop()
+        // The request owner closes the remote relay, not a renderer session.
         seekState.cancel()
         playbackLoaded = false
         fileReady = false
@@ -762,6 +771,9 @@ private struct MPVRenderSurface: UIViewRepresentable {
                     video.backgroundColor = .black
                     do {
                         try video.attachRenderContext()
+                        video.onVidraneRenderError = { [weak session] _ in
+                            session?.reportRendererFailure(.openGL)
+                        }
                         session.registerRendererTeardown { [weak video] in video?.teardown() }
                         session.load()
                         return video
@@ -775,8 +787,7 @@ private struct MPVRenderSurface: UIViewRepresentable {
                     do {
                         try video.attachRenderContext()
                         video.onRenderError = { [weak session] _ in
-                            guard let session, session.isCurrent() else { return }
-                            session.errorMessage = "Ошибка рендерера: \(backend.title)."
+                            session?.reportRendererFailure(backend)
                         }
                         session.registerRendererTeardown { [weak video] in video?.teardown() }
                         session.load()
@@ -806,7 +817,7 @@ private struct MPVRenderSurface: UIViewRepresentable {
 struct VidraneMPVPlaybackView: View {
     let request: PlaybackRequest
     let onUseNative: ((PlaybackHandoff, Bool) -> Void)?
-    let onRendererChange: ((MPVRendererPreference, PlaybackHandoff, MPVRendererState) -> Void)?
+    let onRendererChange: ((MPVRendererPreference, PlaybackHandoff, MPVRendererState, Bool, () -> Void) -> Void)?
     @ObservedObject var queue: PlaybackQueueController
     @EnvironmentObject private var library: MediaLibrary
 
@@ -833,7 +844,7 @@ struct VidraneMPVPlaybackView: View {
          queue: PlaybackQueueController, isCurrent: @escaping () -> Bool,
          rendererOverride: MPVRendererPreference? = nil,
          rendererState: MPVRendererState? = nil,
-         onRendererChange: ((MPVRendererPreference, PlaybackHandoff, MPVRendererState) -> Void)? = nil,
+         onRendererChange: ((MPVRendererPreference, PlaybackHandoff, MPVRendererState, Bool, () -> Void) -> Void)? = nil,
          onUseNative: ((PlaybackHandoff, Bool) -> Void)?) {
         self.request = request
         self.queue = queue
@@ -845,7 +856,7 @@ struct VidraneMPVPlaybackView: View {
         ))
     }
 
-    private func restartRenderer(_ mode: MPVRendererPreference) {
+    private func restartRenderer(_ mode: MPVRendererPreference, automatic: Bool = false) {
         guard session.isCurrent(), session.canRestartRenderer,
               let onRendererChange else { return }
         session.endBoost()
@@ -853,8 +864,9 @@ struct VidraneMPVPlaybackView: View {
         let state = session.captureRendererState()
         session.savePosition()
         showVideoProcessing = false
-        session.detachAndFinish()
-        onRendererChange(mode, snapshot, state)
+        onRendererChange(mode, snapshot, state, automatic) {
+            session.detachAndFinish()
+        }
     }
 
     @ViewBuilder private var rendererMenu: some View {
@@ -1027,7 +1039,14 @@ struct VidraneMPVPlaybackView: View {
             }
         }
         .onChange(of: session.errorMessage) { error in
-            if error != nil { onUseNative?(session.snapshot(), true) }
+            guard error != nil, session.isCurrent() else { return }
+            if session.rendererFailed {
+                if let fallback = session.rendererPreference.runtimeFallback(from: session.renderer) {
+                    restartRenderer(fallback, automatic: true)
+                }
+                // Explicit renderer choices and failed retries remain
+                // visible. Do not silently switch decoder for output errors.
+            } else { onUseNative?(session.snapshot(), true) }
         }
         .onDisappear {
             seekPreview.clear()

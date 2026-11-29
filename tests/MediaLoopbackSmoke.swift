@@ -82,6 +82,16 @@ struct MediaLoopbackSmoke {
         let recovered = try await request(relay.url, "bytes=131072-131103")
         precondition(recovered.1.statusCode == 206)
         precondition(recovered.0 == Data((131072..<131104).map { UInt8($0 % 251) }))
-        print("Loopback HTTP Range, interrupted body and recovery checks passed")
+        // A fresh client represents a reopened media session. Ending the
+        // previous client must not end the request-owned relay.
+        session.invalidateAndCancel()
+        let replacement = URLSession(configuration: configuration)
+        defer { replacement.invalidateAndCancel() }
+        var reopened = URLRequest(url: relay.url)
+        reopened.setValue("bytes=1024-1055", forHTTPHeaderField: "Range")
+        let (data, response) = try await replacement.data(for: reopened)
+        precondition((response as? HTTPURLResponse)?.statusCode == 206)
+        precondition(data == Data((1024..<1056).map { UInt8($0 % 251) }))
+        print("Loopback HTTP Range, interrupted body, recovery and reopened client checks passed")
     }
 }

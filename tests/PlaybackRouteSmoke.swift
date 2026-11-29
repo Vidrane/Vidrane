@@ -24,6 +24,17 @@ struct PlaybackRouteSmoke {
         precondition(route.automaticFallbackUsed)
         precondition(!route.restartRenderer(from: rendererGeneration, preference: .software, snapshot: handoff))
         var restricted = PlaybackRoute(backend: .libmpv, compatible: [.libmpv])
+        let beforeRecovery = restricted.generation
+        precondition(MPVRendererPreference.automatic.runtimeFallback(from: .openGL) == .software)
+        precondition(MPVRendererPreference.automatic.runtimeFallback(from: .software) == nil)
+        precondition(MPVRendererPreference.openGL.runtimeFallback(from: .openGL) == nil)
+        precondition(restricted.restartRenderer(from: beforeRecovery, preference: .software,
+            snapshot: handoff, state: state, automatic: true))
+        precondition(restricted.rendererRecoveryUsed && restricted.rendererState == state)
+        precondition(!restricted.restartRenderer(from: restricted.generation, preference: .metal,
+            snapshot: handoff, automatic: true))
+        precondition(restricted.restartRenderer(from: restricted.generation, preference: .metal,
+            snapshot: handoff))
         precondition(!restricted.change(from: restricted.generation, to: .native, snapshot: handoff, automatic: false))
         precondition(handoff.target(duration: 1) == 1)
         precondition(handoff.target(duration: .nan) == 2.5)

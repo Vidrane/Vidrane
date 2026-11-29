@@ -54,6 +54,7 @@ final class PlaybackQueueController: ObservableObject {
                 order = updated
                 videoOrientation = VideoOrientation()
                 segment.clear()
+                current.remoteRelay?.stop()
                 current = next
                 return
             } catch {
@@ -107,6 +108,7 @@ struct PlaybackQueueHost: View {
                 }
             }
             .onDisappear {
+                queue.current.remoteRelay?.stop()
                 UIApplication.shared.isIdleTimerDisabled = false
                 VidraneOrientationDelegate.apply(.automatic)
             }

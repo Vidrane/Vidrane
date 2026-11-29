@@ -15,6 +15,12 @@ enum MPVRendererPreference: String, CaseIterable, Identifiable {
     static func resolve(_ stored: String?) -> Self {
         stored.flatMap(Self.init(rawValue:)) ?? .automatic
     }
+    func runtimeFallback(from backend: MPVRendererBackend?) -> Self? {
+        // Only the automatic preference permits a runtime fallback.
+        // A failed software pipeline is not retried through another CPU view.
+        self == .automatic && backend == .openGL ? .software : nil
+    }
+
     var candidates: [MPVRendererBackend] {
         switch self {
         case .automatic: return [.openGL, .software]

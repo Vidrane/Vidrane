@@ -146,11 +146,20 @@ struct PlaybackHostView: View {
     }
 
     private func restartRenderer(_ generation: UUID, preference: MPVRendererPreference,
-                                 snapshot: PlaybackHandoff, state: MPVRendererState) {
-        guard request.url.isFileURL, request.remoteRelay == nil,
-              queue.isCurrent(request.id), var updated = route,
-              updated.restartRenderer(from: generation, preference: preference, snapshot: snapshot, state: state) else { return }
+                                 snapshot: PlaybackHandoff, state: MPVRendererState,
+                                 automatic: Bool, teardown: () -> Void) {
+        guard canRestartRenderer, queue.isCurrent(request.id), var updated = route,
+              updated.restartRenderer(from: generation, preference: preference, snapshot: snapshot,
+                state: state, automatic: automatic) else { return }
+        // Validate first. Invalidate stale callbacks before destroying the
+        // old context; SwiftUI installs the replacement on its next update.
         route = updated
+        teardown()
+    }
+
+    private var canRestartRenderer: Bool {
+        request.webDAVStream == nil && request.sftpStream == nil &&
+            (request.url.isFileURL || request.remoteRelay != nil || request.url.scheme?.lowercased() == "https")
     }
 
     var body: some View {
@@ -164,8 +173,9 @@ struct PlaybackHostView: View {
                             isCurrent: { isCurrent(current.generation) },
                             rendererOverride: current.rendererOverride,
                             rendererState: current.rendererState,
-                            onRendererChange: request.url.isFileURL && request.remoteRelay == nil ? { preference, snapshot, state in
-                                restartRenderer(current.generation, preference: preference, snapshot: snapshot, state: state)
+                            onRendererChange: canRestartRenderer ? { preference, snapshot, state, automatic, teardown in
+                                restartRenderer(current.generation, preference: preference, snapshot: snapshot,
+                                    state: state, automatic: automatic, teardown: teardown)
                             } : nil,
                             onUseNative: compatible.contains(.native) ? { snapshot, automatic in
                                 change(current.generation, to: .native, snapshot: snapshot, automatic: automatic)

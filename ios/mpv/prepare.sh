@@ -42,4 +42,6 @@ for overlay in MPVSoftwareView.swift MPVPixelFrame.swift MPVMetalOutput.swift MP
     "$MPV_ROOT/MPVKit/Sources/MPVKit/$overlay"
 done
 
+python3 "$ROOT/ios/mpv/overlays/patch_gl_errors.py" "$MPV_ROOT/MPVKit/Sources/MPVKit/MPVGLView.swift"
+
 echo "Prepared main build MPVKit ${RELEASE} from ${SOURCE_SHA}"
