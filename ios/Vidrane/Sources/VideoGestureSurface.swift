@@ -7,6 +7,7 @@ struct VideoGestureSurface: ViewModifier {
     let elapsed: Double
     let duration: Double
     let active: Bool
+    let locked: Bool
     let scaling: VideoScaling
     let orientation: VideoOrientation
     let sourceSize: CGSize
@@ -54,7 +55,7 @@ struct VideoGestureSurface: ViewModifier {
                 .gesture(
                     SpatialTapGesture(count: 2).exclusively(before: TapGesture())
                         .onEnded { tap in
-                            guard active, !pinching else { return }
+                            guard active, !locked, !pinching else { return }
                             switch tap {
                             case .first(let value):
                                 guard allowsSeek, duration.isFinite, duration > 0 else { return }
@@ -68,7 +69,7 @@ struct VideoGestureSurface: ViewModifier {
                     DragGesture(minimumDistance: 12)
                         .updating($dragging) { _, state, _ in state = true }
                         .onChanged { value in
-                            guard active, !pinching else { return }
+                            guard active, !locked, !pinching else { return }
                             if zoom > 1.001 {
                                 interaction = nil
                                 if panStart == nil { panStart = pan }
@@ -114,7 +115,7 @@ struct VideoGestureSurface: ViewModifier {
                             }
                         }
                         .onEnded { value in
-                            if active, !pinching, zoom <= 1.001,
+                            if active, !locked, !pinching, zoom <= 1.001,
                                let interaction, interaction.action == .seek {
                                 seek(VideoGesturePolicy.position(interaction.initial, dx: Double(value.translation.width),
                                     width: Double(geometry.size.width), duration: duration))
@@ -128,7 +129,7 @@ struct VideoGestureSurface: ViewModifier {
                     MagnificationGesture()
                         .updating($pinching) { _, state, _ in state = true }
                         .onChanged { value in
-                            guard active, allowsZoom else { return }
+                            guard active, !locked, allowsZoom else { return }
                             interaction = nil
                             panStart = nil
                             if pinchStart == nil { pinchStart = zoom }
@@ -143,7 +144,7 @@ struct VideoGestureSurface: ViewModifier {
                         }
                 )
                 .overlay(alignment: .topTrailing) {
-                    if zoom > 1.001 {
+                    if !locked && zoom > 1.001 {
                         Button { resetViewport() } label: {
                             Label(String(format: "%.1f×", zoom), systemImage: "arrow.counterclockwise")
                                 .font(.caption.monospacedDigit())
@@ -177,6 +178,9 @@ struct VideoGestureSurface: ViewModifier {
                 .onChange(of: orientation) { _ in resetViewport() }
                 .onChange(of: scaling) { _ in resetViewport() }
                 .onChange(of: allowsZoom) { value in if !value { resetViewport() } }
+                .onChange(of: locked) { value in
+                    if value { interaction = nil; panStart = nil; pinchStart = nil; message = nil }
+                }
                 .onChange(of: active) { value in
                     if !value { interaction = nil; message = nil; resetViewport() }
                 }

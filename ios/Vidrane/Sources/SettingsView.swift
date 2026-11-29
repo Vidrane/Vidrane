@@ -6,6 +6,7 @@ struct SettingsView: View {
     @AppStorage("playbackRate") private var playbackRate = 1.0
     @AppStorage("backgroundAudio") private var backgroundAudio = true
     @AppStorage("gestureSeek") private var gestureSeek = true
+    @AppStorage("controlsAutoHideSeconds") private var autoHideSeconds = 0.0
     @AppStorage("gestureZoom") private var gestureZoom = true
     @AppStorage("gestureBrightness") private var gestureBrightness = true
     @AppStorage("gestureVolume") private var gestureVolume = true
@@ -66,6 +67,12 @@ struct SettingsView: View {
                 }
                 Toggle("Не выключать экран во время просмотра", isOn: $keepScreenOn)
                 Toggle("Фоновое аудио", isOn: $backgroundAudio)
+                Picker("Автоскрытие кнопок плеера", selection: $autoHideSeconds) {
+                    Text("Выкл.").tag(0.0)
+                    ForEach([3.0, 5.0, 10.0, 15.0], id: \.self) { seconds in
+                        Text("\(Int(seconds)) с").tag(seconds)
+                    }
+                }
                 Picker("Начальная скорость", selection: $playbackRate) {
                     ForEach(PlaybackRatePolicy.choices, id: \.self) { rate in
                         Text(String(format: "%g×", rate)).tag(rate)

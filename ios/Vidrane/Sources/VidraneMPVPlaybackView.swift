@@ -541,6 +541,9 @@ struct VidraneMPVPlaybackView: View {
     @AppStorage("backgroundAudio") private var backgroundAudio = true
     @StateObject private var session: VidraneMPVSession
     @State private var showControls = true
+    @State private var controlsLocked = false
+    @State private var lastControlActivity = ProcessInfo.processInfo.systemUptime
+    @AppStorage("controlsAutoHideSeconds") private var autoHideSeconds = 0.0
     @State private var pickingSubtitle = false
     @State private var scrubbing = false
     @State private var previewTime = 0.0
@@ -562,7 +565,8 @@ struct VidraneMPVPlaybackView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
+            if !controlsLocked {
+                HStack(spacing: 12) {
                 Text(request.title).lineLimit(1).font(.subheadline.weight(.medium))
                 Spacer()
                 PlaybackQueueControls(queue: queue, requestID: request.id, beforeMove: session.savePosition)
@@ -570,10 +574,16 @@ struct VidraneMPVPlaybackView: View {
                     Button("Apple / AVFoundation") { onUseNative(session.snapshot(), false) }
                         .font(.caption)
                 }
+                Button {
+                    controlsLocked = true
+                    showControls = false
+                } label: { Image(systemName: "lock.open") }
+                .accessibilityLabel("Заблокировать управление")
                 Button("Готово") { dismiss() }
                     .foregroundStyle(VidraneStyle.accent)
+                }
+                .padding(12)
             }
-            .padding(12)
 
             ZStack {
                 MPVRenderSurface(session: session)
@@ -581,6 +591,7 @@ struct VidraneMPVPlaybackView: View {
                     .modifier(VideoGestureSurface(
                         elapsed: session.elapsed, duration: session.duration,
                         active: session.isCurrent() && session.errorMessage == nil,
+                        locked: controlsLocked,
                         scaling: VideoScaling(rawValue: scaling) ?? .fit,
                         orientation: queue.videoOrientation,
                         sourceSize: session.sourceSize,
@@ -596,10 +607,13 @@ struct VidraneMPVPlaybackView: View {
                     ProgressView()
                         .tint(.white)
                 }
-                if showControls {
+                if showControls && !controlsLocked {
                     VStack {
                         Spacer()
                         controls
+                            .simultaneousGesture(TapGesture().onEnded {
+                                lastControlActivity = ProcessInfo.processInfo.systemUptime
+                            })
                     }
                 }
                 if let error = session.errorMessage {
@@ -618,6 +632,15 @@ struct VidraneMPVPlaybackView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .topLeading) {
+                if controlsLocked {
+                    VideoUnlockButton {
+                        controlsLocked = false
+                        showControls = true
+                        lastControlActivity = ProcessInfo.processInfo.systemUptime
+                    }
+                }
+            }
         }
         .background(.black)
         .onAppear { session.setSegment(queue.segment) }
@@ -629,7 +652,22 @@ struct VidraneMPVPlaybackView: View {
                 session.segmentError = nil
             }
         }
-        .onReceive(ticker) { _ in session.tick() }
+        .onReceive(ticker) { _ in
+            session.tick()
+            if PlaybackControlsPolicy.shouldHide(timeout: autoHideSeconds,
+                lastActivity: lastControlActivity, now: ProcessInfo.processInfo.systemUptime,
+                visible: showControls, playing: !session.isPaused && session.operationState == .ready,
+                scrubbing: scrubbing, locked: controlsLocked) {
+                withAnimation(.easeInOut(duration: 0.18)) { showControls = false }
+            }
+        }
+        .onChange(of: showControls) { visible in
+            if visible { lastControlActivity = ProcessInfo.processInfo.systemUptime }
+        }
+        .onChange(of: session.isPaused) { paused in
+            lastControlActivity = ProcessInfo.processInfo.systemUptime
+            if paused && !controlsLocked { showControls = true }
+        }
         .onChange(of: scenePhase) { phase in
             session.sceneChanged(phase, allowBackgroundAudio: backgroundAudio)
         }
@@ -699,6 +737,7 @@ struct VidraneMPVPlaybackView: View {
                 ),
                 in: 0...max(1, session.duration),
                 onEditingChanged: { editing in
+                    lastControlActivity = ProcessInfo.processInfo.systemUptime
                     if !editing {
                         session.seek(to: previewTime)
                         scrubbing = false

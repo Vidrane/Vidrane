@@ -47,6 +47,9 @@ struct PlaybackView: View {
     @State private var trackRevision = 0
     @State private var trackPreferences = PlaybackTrackPreferences()
     @State private var showingControls = true
+    @State private var controlsLocked = false
+    @State private var lastControlActivity = ProcessInfo.processInfo.systemUptime
+    @AppStorage("controlsAutoHideSeconds") private var autoHideSeconds = 0.0
     @State private var playbackError: String?
     @State private var operationState: OperationState = .loading
     @State private var reachedEnd = false
@@ -63,7 +66,7 @@ struct PlaybackView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            if !controlsLocked { header }
 
             Group {
                 switch selectedPresentation {
@@ -129,6 +132,19 @@ struct PlaybackView: View {
         .onAppear(perform: start)
         .onReceive(progressTicker) { _ in
             updateProgress()
+            if PlaybackControlsPolicy.shouldHide(timeout: autoHideSeconds,
+                lastActivity: lastControlActivity, now: ProcessInfo.processInfo.systemUptime,
+                visible: showingControls, playing: playing, scrubbing: scrubbing,
+                locked: controlsLocked) && selectedPresentation == .vidrane && playbackError == nil {
+                withAnimation(.easeInOut(duration: 0.18)) { showingControls = false }
+            }
+        }
+        .onChange(of: showingControls) { visible in
+            if visible { lastControlActivity = ProcessInfo.processInfo.systemUptime }
+        }
+        .onChange(of: playing) { value in
+            lastControlActivity = ProcessInfo.processInfo.systemUptime
+            if !value && !controlsLocked { showingControls = true }
         }
         .onChange(of: queue.segment) { _ in installSegmentObserver() }
         .onChange(of: scenePhase) { phase in
@@ -241,6 +257,13 @@ struct PlaybackView: View {
             .accessibilityLabel("Начать сначала")
 
             PlaybackQueueControls(queue: queue, requestID: request.id, beforeMove: saveCheckpoint)
+            if selectedPresentation == .vidrane {
+                Button {
+                    controlsLocked = true
+                    showingControls = false
+                } label: { Image(systemName: "lock.open") }
+                .accessibilityLabel("Заблокировать управление")
+            }
 
             if let onTryLibmpv {
                 Button("libmpv") { onTryLibmpv(snapshot(), false) }
@@ -265,6 +288,7 @@ struct PlaybackView: View {
             .modifier(VideoGestureSurface(
                 elapsed: elapsed, duration: duration,
                 active: isCurrent() && playbackError == nil,
+                locked: controlsLocked,
                 scaling: VideoScaling(rawValue: videoScaling) ?? .fit,
                 orientation: queue.videoOrientation,
                 sourceSize: player.currentItem?.presentationSize ?? .zero,
@@ -276,15 +300,27 @@ struct PlaybackView: View {
                 }
             ))
 
-            if showingControls {
+            if showingControls && !controlsLocked {
                 VStack {
                     Spacer()
                     customControls
+                        .simultaneousGesture(TapGesture().onEnded {
+                            lastControlActivity = ProcessInfo.processInfo.systemUptime
+                        })
                 }
                 .transition(.opacity)
             }
         }
         .background(.black)
+        .overlay(alignment: .topLeading) {
+            if controlsLocked {
+                VideoUnlockButton {
+                    controlsLocked = false
+                    showingControls = true
+                    lastControlActivity = ProcessInfo.processInfo.systemUptime
+                }
+            }
+        }
         .accessibilityIdentifier("vidrane-custom-player")
     }
 
@@ -309,6 +345,7 @@ struct PlaybackView: View {
                 ),
                 in: 0...max(duration, 1),
                 onEditingChanged: { editing in
+                    lastControlActivity = ProcessInfo.processInfo.systemUptime
                     if !editing {
                         seek(to: previewTime)
                         scrubbing = false
