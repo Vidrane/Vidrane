@@ -11,6 +11,7 @@ struct PlaybackView: View {
     @State private var interruption = AudioInterruptionPolicy()
     @State private var rateReady = false
     @State private var effectiveRate = 1.0
+    @State private var temporaryRate: Double?
     @AppStorage("playerPresentation") private var playerPresentation = PlayerPresentation.vidrane.rawValue
     @AppStorage("resumePlayback") private var resumePlayback = true
     @AppStorage("videoScaling") private var videoScaling = VideoScaling.fit.rawValue
@@ -131,6 +132,8 @@ struct PlaybackView: View {
         .background(.black)
         .onAppear(perform: start)
         .onReceive(progressTicker) { _ in
+            queue.pollSleep()
+            if queue.sleepTimer.expired && (desiredPlaying || player.rate != 0) { pauseForSleep() }
             updateProgress()
             if PlaybackControlsPolicy.shouldHide(timeout: autoHideSeconds,
                 lastActivity: lastControlActivity, now: ProcessInfo.processInfo.systemUptime,
@@ -143,6 +146,7 @@ struct PlaybackView: View {
             if visible { lastControlActivity = ProcessInfo.processInfo.systemUptime }
         }
         .onChange(of: playing) { value in
+            if !value { endBoost() }
             lastControlActivity = ProcessInfo.processInfo.systemUptime
             if !value && !controlsLocked { showingControls = true }
         }
@@ -304,7 +308,9 @@ struct PlaybackView: View {
                 seek: { seek(to: $0) },
                 toggleControls: {
                     withAnimation(.easeInOut(duration: 0.18)) { showingControls.toggle() }
-                }
+                },
+                beginBoost: beginBoost,
+                endBoost: endBoost
             ))
 
             if showingControls && !controlsLocked {
@@ -383,6 +389,7 @@ struct PlaybackView: View {
                 Menu {
                     ForEach(PlaybackRatePolicy.choices, id: \.self) { speed in
                         Button {
+                            temporaryRate = nil
                             playbackRate = speed
                             updateRate()
                             if desiredPlaying && !initialResume && !interruption.interrupted { playAtEffectiveRate() }
@@ -395,7 +402,7 @@ struct PlaybackView: View {
                         }
                         .disabled(rateReady && nativeRate(speed) != speed)
                     }
-                    if effectiveRate != PlaybackRatePolicy.requested(playbackRate) {
+                    if temporaryRate == nil && effectiveRate != PlaybackRatePolicy.requested(playbackRate) {
                         Text("Запрошено \(String(format: "%g×", playbackRate)); доступно \(String(format: "%g×", effectiveRate))")
                     }
                 } label: {
@@ -796,7 +803,26 @@ struct PlaybackView: View {
             slow: item?.canPlaySlowForward == true, fast: item?.canPlayFastForward == true)
     }
 
-    private func updateRate() { effectiveRate = nativeRate(playbackRate) }
+    private func updateRate() { effectiveRate = nativeRate(temporaryRate ?? playbackRate) }
+
+    private func beginBoost(_ target: Double) -> Bool {
+        guard isCurrent(), playing, desiredPlaying, !initialResume, !interruption.interrupted,
+              !queue.sleepTimer.expired, seekState.permitsCheckpoint, temporaryRate == nil else { return false }
+        let rate = PlaybackRatePolicy.boosted(base: playbackRate, target: target)
+        guard nativeRate(rate) > effectiveRate else { return false }
+        temporaryRate = rate
+        playAtEffectiveRate()
+        return true
+    }
+
+    private func endBoost() {
+        guard temporaryRate != nil else { return }
+        temporaryRate = nil
+        updateRate()
+        if isCurrent(), playing, desiredPlaying, !interruption.interrupted, !queue.sleepTimer.expired {
+            playAtEffectiveRate()
+        }
+    }
 
     private func playAtEffectiveRate() {
         guard !interruption.interrupted, desiredPlaying, !queue.sleepTimer.expired else { return }
@@ -832,6 +858,7 @@ struct PlaybackView: View {
         interruption.userPaused()
         desiredPlaying = false
         player.pause()
+        endBoost()
         saveCheckpoint()
     }
 

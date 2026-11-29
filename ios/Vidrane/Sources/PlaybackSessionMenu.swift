@@ -11,8 +11,10 @@ struct PlaybackSessionMenu: View {
                 ForEach(PlaybackSleepTimer.minutes, id: \.self) { minutes in
                     Button("\(minutes) мин") { queue.scheduleSleep(minutes) }
                 }
-                Button("Выключить таймер") { queue.sleepTimer.cancel() }
-                    .disabled(queue.sleepTimer.deadline == nil)
+                Button(queue.sleepTimer.expired ? "Снять паузу таймера" : "Выключить таймер") {
+                    queue.sleepTimer.cancel()
+                }
+                .disabled(queue.sleepTimer.deadline == nil && !queue.sleepTimer.expired)
             }
             Section("Ориентация экрана") {
                 ForEach(PlayerScreenOrientation.allCases) { mode in

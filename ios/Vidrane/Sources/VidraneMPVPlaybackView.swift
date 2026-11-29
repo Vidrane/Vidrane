@@ -34,6 +34,7 @@ final class VidraneMPVSession: ObservableObject {
     private var segment = PlaybackSegment()
     @Published var segmentError: String?
     @Published private(set) var effectiveRate = 1.0
+    private var boostRestoreRate: Double?
     @Published var speedError: String?
     @Published var seekError: String?
 
@@ -195,6 +196,7 @@ final class VidraneMPVSession: ObservableObject {
             desiredPaused = true
             if started {
                 core.pause()
+                endBoost()
                 isPaused = true
                 savePosition()
             }
@@ -274,7 +276,29 @@ final class VidraneMPVSession: ObservableObject {
         if persist { UserDefaults.standard.set(rate, forKey: "playbackRate") }
     }
 
-    func setSpeed(_ value: Double) { applySpeed(value, persist: true) }
+    func setSpeed(_ value: Double) {
+        boostRestoreRate = nil
+        applySpeed(value, persist: true)
+    }
+
+    func beginBoost(_ target: Double) -> Bool {
+        guard started, isCurrent(), fileReady, !core.isPaused, !initialResume,
+              !interruption.interrupted, !sleepPaused, seekState.permitsCheckpoint,
+              boostRestoreRate == nil else { return false }
+        let base = effectiveRate
+        let rate = PlaybackRatePolicy.boosted(base: base, target: target)
+        guard rate > base else { return false }
+        applySpeed(rate, persist: false)
+        guard effectiveRate > base else { return false }
+        boostRestoreRate = base
+        return true
+    }
+
+    func endBoost() {
+        guard let rate = boostRestoreRate else { return }
+        boostRestoreRate = nil
+        applySpeed(rate, persist: false)
+    }
 
     func handleAudio(_ event: PlaybackAudioEvent) {
         guard started, isCurrent() else { return }
@@ -617,7 +641,9 @@ struct VidraneMPVPlaybackView: View {
                         seek: { session.seek(to: $0) },
                         toggleControls: {
                             withAnimation(.easeInOut(duration: 0.18)) { showControls.toggle() }
-                        }
+                        },
+                        beginBoost: session.beginBoost,
+                        endBoost: session.endBoost
                     ))
 
                 if session.operationState.showsProgress {
@@ -675,6 +701,8 @@ struct VidraneMPVPlaybackView: View {
             }
         }
         .onReceive(ticker) { _ in
+            queue.pollSleep()
+            if queue.sleepTimer.expired && !session.isPaused { session.setSleepPaused(true) }
             session.tick()
             if PlaybackControlsPolicy.shouldHide(timeout: autoHideSeconds,
                 lastActivity: lastControlActivity, now: ProcessInfo.processInfo.systemUptime,
@@ -687,6 +715,7 @@ struct VidraneMPVPlaybackView: View {
             if visible { lastControlActivity = ProcessInfo.processInfo.systemUptime }
         }
         .onChange(of: session.isPaused) { paused in
+            if paused { session.endBoost() }
             lastControlActivity = ProcessInfo.processInfo.systemUptime
             if paused && !controlsLocked { showControls = true }
         }

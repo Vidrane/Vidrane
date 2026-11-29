@@ -7,6 +7,10 @@ enum PlaybackRatePolicy {
         value.isFinite && value > 0 ? min(4, max(0.5, value)) : 1
     }
 
+    static func boosted(base: Double, target: Double) -> Double {
+        max(requested(base), requested(target))
+    }
+
     // AVPlayerItem supports 1...2 on ready media; rates outside this
     // interval require the corresponding capability.
     static func native(_ value: Double, ready: Bool, slow: Bool, fast: Bool) -> Double {

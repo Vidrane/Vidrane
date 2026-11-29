@@ -4,6 +4,9 @@ import Foundation
 struct PlaybackRateSmoke {
     static func main() {
         precondition(PlaybackRatePolicy.requested(4) == 4)
+        precondition(PlaybackRatePolicy.boosted(base: 1.25, target: 2) == 2)
+        precondition(PlaybackRatePolicy.boosted(base: 3, target: 2) == 3)
+        precondition(PlaybackRatePolicy.boosted(base: 1, target: 100) == 4)
         precondition(PlaybackRatePolicy.requested(50) == 4)
         precondition(PlaybackRatePolicy.requested(.nan) == 1)
         precondition(PlaybackRatePolicy.requested(0.1) == 0.5)

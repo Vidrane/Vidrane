@@ -16,6 +16,13 @@ struct VideoGestureSurface: ViewModifier {
     let setVolume: (Double) -> Void
     let seek: (Double) -> Void
     let toggleControls: () -> Void
+    let beginBoost: (Double) -> Bool
+    let endBoost: () -> Void
+    @AppStorage("gestureHoldBoost") private var allowsBoost = true
+    @AppStorage("gestureBoostRate") private var boostRate = 2.0
+    @GestureState private var boostHeld = false
+    @State private var boostActive = false
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("gestureSeek") private var allowsSeek = true
     @AppStorage("gestureZoom") private var allowsZoom = true
     @GestureState private var pinching = false
@@ -55,7 +62,7 @@ struct VideoGestureSurface: ViewModifier {
                 .gesture(
                     SpatialTapGesture(count: 2).exclusively(before: TapGesture())
                         .onEnded { tap in
-                            guard active, !locked, !pinching else { return }
+                            guard active, !locked, !pinching, !boostHeld, !boostActive else { return }
                             switch tap {
                             case .first(let value):
                                 guard allowsSeek, duration.isFinite, duration > 0 else { return }
@@ -69,7 +76,7 @@ struct VideoGestureSurface: ViewModifier {
                     DragGesture(minimumDistance: 12)
                         .updating($dragging) { _, state, _ in state = true }
                         .onChanged { value in
-                            guard active, !locked, !pinching else { return }
+                            guard active, !locked, !pinching, !boostHeld, !boostActive else { return }
                             if zoom > 1.001 {
                                 interaction = nil
                                 if panStart == nil { panStart = pan }
@@ -115,7 +122,7 @@ struct VideoGestureSurface: ViewModifier {
                             }
                         }
                         .onEnded { value in
-                            if active, !locked, !pinching, zoom <= 1.001,
+                            if active, !locked, !pinching, !boostHeld, !boostActive, zoom <= 1.001,
                                let interaction, interaction.action == .seek {
                                 seek(VideoGesturePolicy.position(interaction.initial, dx: Double(value.translation.width),
                                     width: Double(geometry.size.width), duration: duration))
@@ -129,7 +136,7 @@ struct VideoGestureSurface: ViewModifier {
                     MagnificationGesture()
                         .updating($pinching) { _, state, _ in state = true }
                         .onChanged { value in
-                            guard active, !locked, allowsZoom else { return }
+                            guard active, !locked, !boostHeld, !boostActive, allowsZoom else { return }
                             interaction = nil
                             panStart = nil
                             if pinchStart == nil { pinchStart = zoom }
@@ -143,6 +150,23 @@ struct VideoGestureSurface: ViewModifier {
                             else { clampPan(to: geometry.size) }
                         }
                 )
+                .simultaneousGesture(
+                    LongPressGesture(minimumDuration: 0.45, maximumDistance: 12)
+                        .sequenced(before: DragGesture(minimumDistance: 0))
+                        .updating($boostHeld) { value, state, _ in
+                            if case .second(true, _) = value { state = true }
+                        }
+                )
+                .onChange(of: boostHeld) { held in
+                    if held && active && !locked && allowsBoost && !pinching && interaction == nil {
+                        boostActive = beginBoost(PlaybackRatePolicy.requested(boostRate))
+                    } else if !held { releaseBoost() }
+                }
+                .onChange(of: scenePhase) { phase in
+                    if phase != .active { releaseBoost() }
+                }
+                .onChange(of: allowsBoost) { enabled in if !enabled { releaseBoost() } }
+                .onDisappear { releaseBoost() }
                 .overlay(alignment: .topTrailing) {
                     if !locked && zoom > 1.001 {
                         Button { resetViewport() } label: {
@@ -158,7 +182,7 @@ struct VideoGestureSurface: ViewModifier {
                     }
                 }
                 .overlay(alignment: .center) {
-                    if let message {
+                    if let message = boostActive ? "Ускоренное воспроизведение" : message {
                         Text(message).font(.callout.monospacedDigit())
                             .padding(12).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
                             .foregroundStyle(.white).allowsHitTesting(false)
@@ -179,12 +203,16 @@ struct VideoGestureSurface: ViewModifier {
                 .onChange(of: scaling) { _ in resetViewport() }
                 .onChange(of: allowsZoom) { value in if !value { resetViewport() } }
                 .onChange(of: locked) { value in
-                    if value { interaction = nil; panStart = nil; pinchStart = nil; message = nil }
+                    if value { releaseBoost(); interaction = nil; panStart = nil; pinchStart = nil; message = nil }
                 }
                 .onChange(of: active) { value in
-                    if !value { interaction = nil; message = nil; resetViewport() }
+                    if !value { releaseBoost(); interaction = nil; message = nil; resetViewport() }
                 }
         }
+    }
+
+    private func releaseBoost() {
+        if boostActive { endBoost(); boostActive = false }
     }
 
     private func clampPan(to size: CGSize) {

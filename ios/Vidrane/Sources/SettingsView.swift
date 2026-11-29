@@ -8,6 +8,8 @@ struct SettingsView: View {
     @AppStorage("gestureSeek") private var gestureSeek = true
     @AppStorage("controlsAutoHideSeconds") private var autoHideSeconds = 0.0
     @AppStorage("gestureZoom") private var gestureZoom = true
+    @AppStorage("gestureHoldBoost") private var gestureHoldBoost = true
+    @AppStorage("gestureBoostRate") private var gestureBoostRate = 2.0
     @AppStorage("gestureBrightness") private var gestureBrightness = true
     @AppStorage("gestureVolume") private var gestureVolume = true
     @AppStorage("gestureDoubleTapSeconds") private var gestureDoubleTapSeconds = 10.0
@@ -116,6 +118,13 @@ struct SettingsView: View {
             Section {
                 Toggle("Горизонтальная перемотка и двойное касание", isOn: $gestureSeek)
                 Toggle("Масштабирование двумя пальцами", isOn: $gestureZoom)
+                Toggle("Ускорение при удержании", isOn: $gestureHoldBoost)
+                Picker("Скорость при удержании", selection: $gestureBoostRate) {
+                    ForEach([1.5, 2.0, 2.5, 3.0, 4.0], id: \.self) { rate in
+                        Text(String(format: "%g×", rate)).tag(rate)
+                    }
+                }
+                .disabled(!gestureHoldBoost)
                 Toggle("Яркость слева", isOn: $gestureBrightness)
                 Toggle("Громкость плеера справа", isOn: $gestureVolume)
                 Picker("Шаг двойного касания", selection: $gestureDoubleTapSeconds) {
