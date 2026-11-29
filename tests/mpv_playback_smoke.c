@@ -1,0 +1,125 @@
+// Real libmpv client API test on the Linux CI runner. This exercises the
+// headless decoder, not the pinned iOS MPVKit/OpenGL renderer.
+#define _POSIX_C_SOURCE 200809L
+#include <mpv/client.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+static void require(int condition, const char *message) {
+    if (!condition) { fprintf(stderr, "%s\n", message); exit(1); }
+}
+
+static void check(int result, const char *operation) {
+    if (result < 0) {
+        fprintf(stderr, "%s: %s\n", operation, mpv_error_string(result));
+        exit(1);
+    }
+}
+
+static double monotonic(void) {
+    struct timespec ts;
+    require(clock_gettime(CLOCK_MONOTONIC, &ts) == 0, "monotonic clock");
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
+static void option(mpv_handle *p, const char *key, const char *value) {
+    check(mpv_set_option_string(p, key, value), key);
+}
+
+static void wait_event(mpv_handle *p, mpv_event_id wanted, int end_reason) {
+    double deadline = monotonic() + 15;
+    while (monotonic() < deadline) {
+        mpv_event *event = mpv_wait_event(p, 0.1);
+        if (event->event_id == MPV_EVENT_END_FILE) {
+            mpv_event_end_file *end = event->data;
+            require(end != NULL, "missing end-file payload");
+            require(wanted == MPV_EVENT_END_FILE && (int)end->reason == end_reason,
+                    "unexpected end-file reason");
+            if (end_reason == MPV_END_FILE_REASON_ERROR)
+                require(end->error < 0, "missing decoder error");
+            return;
+        }
+        require(event->event_id != MPV_EVENT_SHUTDOWN, "unexpected shutdown");
+        if (event->event_id == wanted) return;
+    }
+    fprintf(stderr, "Timed out waiting for event %d\n", (int)wanted);
+    exit(1);
+}
+
+static int64_t integer(mpv_handle *p, const char *key) {
+    int64_t value = 0;
+    check(mpv_get_property(p, key, MPV_FORMAT_INT64, &value), key);
+    return value;
+}
+
+static double position(mpv_handle *p) {
+    double value = -1;
+    if (mpv_get_property(p, "time-pos", MPV_FORMAT_DOUBLE, &value) < 0)
+        return -1;
+    return value;
+}
+
+static void set_paused(mpv_handle *p, int paused) {
+    check(mpv_set_property(p, "pause", MPV_FORMAT_FLAG, &paused), "pause");
+}
+
+int main(int argc, char **argv) {
+    require(argc == 3, "expected multitrack fixture and corrupt fixture");
+    mpv_handle *p = mpv_create();
+    require(p != NULL, "mpv_create");
+    option(p, "config", "no");
+    option(p, "vo", "null");
+    option(p, "ao", "null");
+    option(p, "idle", "yes");
+    option(p, "pause", "yes");
+    option(p, "hwdec", "no");
+    check(mpv_initialize(p), "mpv_initialize");
+    const char *load[] = {"loadfile", argv[1], "replace", NULL};
+    check(mpv_command(p, load), "load multitrack");
+    wait_event(p, MPV_EVENT_FILE_LOADED, -1);
+    wait_event(p, MPV_EVENT_PLAYBACK_RESTART, -1);
+    require(integer(p, "track-list/count") == 5, "expected five embedded tracks");
+    int64_t japanese = -1;
+    for (int64_t i = 0; i < 5; i++) {
+        char key[96];
+        snprintf(key, sizeof(key), "track-list/%lld/type", (long long)i);
+        char *type = mpv_get_property_string(p, key);
+        snprintf(key, sizeof(key), "track-list/%lld/lang", (long long)i);
+        char *lang = mpv_get_property_string(p, key);
+        if (type && lang && strcmp(type, "audio") == 0 && strcmp(lang, "jpn") == 0) {
+            snprintf(key, sizeof(key), "track-list/%lld/id", (long long)i);
+            japanese = integer(p, key);
+        }
+        mpv_free(type);
+        mpv_free(lang);
+    }
+    require(japanese > 0, "Japanese audio track not found");
+    check(mpv_set_property(p, "aid", MPV_FORMAT_INT64, &japanese), "select audio");
+    require(integer(p, "aid") == japanese, "audio selection did not apply");
+    const char *seek[] = {"seek", "0.7", "absolute+exact", NULL};
+    check(mpv_command(p, seek), "exact seek");
+    wait_event(p, MPV_EVENT_SEEK, -1);
+    wait_event(p, MPV_EVENT_PLAYBACK_RESTART, -1);
+    require(fabs(position(p) - 0.7) <= 0.25, "seek target mismatch");
+    const double before = position(p);
+    struct timespec delay = {0, 300000000};
+    nanosleep(&delay, NULL);
+    require(fabs(position(p) - before) <= 0.15, "paused clock advanced");
+    double rate = 2.0;
+    check(mpv_set_property(p, "speed", MPV_FORMAT_DOUBLE, &rate), "speed");
+    double actual = 0;
+    check(mpv_get_property(p, "speed", MPV_FORMAT_DOUBLE, &actual), "read speed");
+    require(fabs(actual - 2) < 0.001, "speed not applied");
+    set_paused(p, 0);
+    wait_event(p, MPV_EVENT_END_FILE, MPV_END_FILE_REASON_EOF);
+    const char *bad[] = {"loadfile", argv[2], "replace", NULL};
+    check(mpv_command(p, bad), "load corrupt fixture");
+    wait_event(p, MPV_EVENT_END_FILE, MPV_END_FILE_REASON_ERROR);
+    mpv_terminate_destroy(p);
+    puts("Real headless libmpv load, track selection, exact seek, pause, rate, EOF and corrupt-file error passed");
+    return 0;
+}

@@ -83,6 +83,8 @@ final class VidraneMPVSession: ObservableObject {
         do {
             try core.initialize()
         } catch {
+            sink.receive = nil
+            core.delegate = nil
             core.destroy()
             throw error
         }
@@ -93,7 +95,7 @@ final class VidraneMPVSession: ObservableObject {
     /// Called only after an MPVGLView successfully attaches its render
     /// context, never before mpv_initialize().
     func load() {
-        guard started && !playbackLoaded else { return }
+        guard started, isCurrent(), !playbackLoaded else { return }
         playbackLoaded = true
         core.panscan = UserDefaults.standard.string(forKey: "videoScaling") == "fill" ? 1 : 0
         core.subtitleDelay = UserDefaults.standard.double(forKey: "subtitleDelay")
@@ -109,7 +111,9 @@ final class VidraneMPVSession: ObservableObject {
         initialResume = initialTarget > 0
         desiredPaused = handoff?.paused ?? false
         if initialResume || desiredPaused { core.pause() }
-        core.loadFile(source)
+        if core.command(["loadfile", source, "replace"]) < 0 {
+            errorMessage = "libmpv отклонил открытие медиаресурса."
+        }
     }
 
     private func handle(_ event: MPVEvent) {
@@ -358,6 +362,7 @@ final class VidraneMPVSession: ObservableObject {
     }
 
     func selectAudio(_ track: MPVTrack?) {
+        guard started, isCurrent() else { return }
         core.selectAudioTrack(track?.id)
         tracks = core.trackList()
     }
@@ -370,6 +375,7 @@ final class VidraneMPVSession: ObservableObject {
     }
 
     func addSubtitle(url: URL) throws {
+        guard started, isCurrent() else { return }
         let ext = url.pathExtension.lowercased()
         guard ["srt", "ass", "ssa", "vtt"].contains(ext) else {
             throw LocalFileError.unsupportedSubtitle
@@ -412,6 +418,7 @@ final class VidraneMPVSession: ObservableObject {
         savePosition()
         started = false
         sink.receive = nil
+        core.delegate = nil
         core.stop()
         core.destroy()
         request.remoteRelay?.stop()

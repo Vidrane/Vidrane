@@ -54,6 +54,7 @@ struct PlaybackView: View {
     @State private var waitingToResume = false
     @State private var seekingToResume = false
     @State private var lastCheckpointAt: Date = .distantPast
+    @State private var trackTask: Task<Void, Never>?
     @State private var audioGroup: AVMediaSelectionGroup?
     @State private var subtitleGroup: AVMediaSelectionGroup?
 
@@ -530,12 +531,13 @@ struct PlaybackView: View {
     private func loadTracks(for item: AVPlayerItem) {
         audioGroup = nil
         subtitleGroup = nil
-        Task { @MainActor in
+        trackTask?.cancel()
+        trackTask = Task { @MainActor in
             // Async loading is required for network/HLS assets; the player
             // may have changed while the selection groups are loading.
             let audio = try? await item.asset.loadMediaSelectionGroup(for: .audible)
             let subtitles = try? await item.asset.loadMediaSelectionGroup(for: .legible)
-            guard isCurrent(), player.currentItem === item else { return }
+            guard !Task.isCancelled, isCurrent(), player.currentItem === item else { return }
             audioGroup = audio
             subtitleGroup = subtitles
             restoreTrackPreferences(item: item)
@@ -605,6 +607,8 @@ struct PlaybackView: View {
 
     private func stop() {
         if isCurrent() { saveCheckpoint() }
+        trackTask?.cancel()
+        trackTask = nil
         seekState.cancel()
         player.currentItem?.cancelPendingSeeks()
         player.pause()

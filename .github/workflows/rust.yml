@@ -19,7 +19,7 @@ jobs:
       - name: Generate original media fixtures
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y ffmpeg
+          sudo apt-get install -y ffmpeg libmpv-dev pkg-config
           python3 tests/generate_media_fixtures.py target/media-fixtures
       - run: cargo test --workspace --all-targets
         env:
@@ -31,3 +31,10 @@ jobs:
             tests/ffi_smoke.c target/release/libvidrane_ffi.a \
             -ldl -lpthread -lm -lrt -lutil -o /tmp/vidrane-ffi-smoke
           /tmp/vidrane-ffi-smoke
+      - name: Test real headless libmpv playback
+        timeout-minutes: 3
+        run: |
+          pkg-config --modversion mpv
+          cc -std=c11 -Wall -Wextra -Werror tests/mpv_playback_smoke.c \
+            $(pkg-config --cflags --libs mpv) -lm -o /tmp/vidrane-mpv-smoke
+          /tmp/vidrane-mpv-smoke target/media-fixtures/multitrack.mkv target/media-fixtures/corrupt.mkv
