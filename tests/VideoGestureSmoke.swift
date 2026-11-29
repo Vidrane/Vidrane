@@ -26,6 +26,21 @@ struct VideoGestureSmoke {
         precondition(VideoViewportPolicy.offset(-500, dimension: 400, zoom: 2) == -200)
         precondition(VideoViewportPolicy.offset(30, dimension: 400, zoom: 1) == 0)
         precondition(VideoViewportPolicy.offset(30, dimension: 0, zoom: 4) == 0)
-        print("Gesture direction, bounded seek, viewport zoom and pan checks passed")
+        var orientation = VideoOrientation()
+        let square = VideoGeometry.frame(width: 400, height: 200, scaling: .square, orientation: orientation)
+        precondition(square == CGSize(width: 200, height: 200))
+        let wide = VideoGeometry.frame(width: 400, height: 200, scaling: .sixteenNine, orientation: orientation)
+        precondition(abs(wide.width / wide.height - 16.0 / 9) < 0.0001)
+        orientation.rotate(-1)
+        precondition(orientation.swapsAxes && orientation.degrees == 270)
+        let rotated = VideoGeometry.frame(width: 400, height: 200, scaling: .fit, orientation: orientation)
+        precondition(rotated == CGSize(width: 200, height: 400))
+        orientation.rotate(1)
+        precondition(orientation == VideoOrientation())
+        let original = VideoGeometry.frame(width: 400, height: 200, scaling: .original,
+            orientation: orientation, sourceWidth: 320, sourceHeight: 180, screenScale: 2)
+        precondition(original == CGSize(width: 160, height: 90))
+        precondition(VideoGeometry.frame(width: .nan, height: 200, scaling: .fit, orientation: orientation) == .zero)
+        print("Gesture, zoom, pan, aspect ratios and orientation geometry passed")
     }
 }

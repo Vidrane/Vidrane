@@ -31,23 +31,12 @@ enum PlayerPresentation: String, CaseIterable, Identifiable {
     }
 }
 
-enum VideoScaling: String, CaseIterable, Identifiable {
-    case fit
-    case fill
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .fit: return "Вместить"
-        case .fill: return "Заполнить"
-        }
-    }
-
+extension VideoScaling {
     var gravity: AVLayerVideoGravity {
         switch self {
-        case .fit: return .resizeAspect
+        case .fit, .original: return .resizeAspect
         case .fill: return .resizeAspectFill
+        default: return .resize
         }
     }
 }

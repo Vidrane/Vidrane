@@ -54,7 +54,7 @@ struct SettingsView: View {
                         Text(mode.title).tag(mode)
                     }
                 }
-                Picker("Размер видео в Vidrane", selection: $videoScaling) {
+                Picker("Пропорции видео в Vidrane", selection: $videoScaling) {
                     ForEach(VideoScaling.allCases) { scaling in
                         Text(scaling.title).tag(scaling.rawValue)
                     }

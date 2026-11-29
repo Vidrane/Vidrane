@@ -7,6 +7,10 @@ struct VideoGestureSurface: ViewModifier {
     let elapsed: Double
     let duration: Double
     let active: Bool
+    let scaling: VideoScaling
+    let orientation: VideoOrientation
+    let sourceSize: CGSize
+    @Environment(\.displayScale) private var displayScale
     let volume: () -> Double
     let setVolume: (Double) -> Void
     let seek: (Double) -> Void
@@ -32,7 +36,15 @@ struct VideoGestureSurface: ViewModifier {
 
     func body(content: Content) -> some View {
         GeometryReader { geometry in
+            let frame = VideoGeometry.frame(width: Double(geometry.size.width),
+                height: Double(geometry.size.height), scaling: scaling, orientation: orientation,
+                sourceWidth: Double(sourceSize.width), sourceHeight: Double(sourceSize.height),
+                screenScale: Double(displayScale))
             content
+                .frame(width: frame.width, height: frame.height)
+                .scaleEffect(x: orientation.mirroredHorizontally ? -1 : 1,
+                             y: orientation.mirroredVertically ? -1 : 1)
+                .rotationEffect(.degrees(orientation.degrees))
                 .frame(width: geometry.size.width, height: geometry.size.height)
                 .scaleEffect(zoom)
                 .offset(pan)
@@ -162,6 +174,8 @@ struct VideoGestureSurface: ViewModifier {
                     if !value { pinchStart = nil }
                 }
                 .onChange(of: geometry.size) { size in clampPan(to: size) }
+                .onChange(of: orientation) { _ in resetViewport() }
+                .onChange(of: scaling) { _ in resetViewport() }
                 .onChange(of: allowsZoom) { value in if !value { resetViewport() } }
                 .onChange(of: active) { value in
                     if !value { interaction = nil; message = nil; resetViewport() }

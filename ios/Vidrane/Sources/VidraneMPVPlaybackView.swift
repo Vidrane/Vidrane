@@ -34,6 +34,7 @@ final class VidraneMPVSession: ObservableObject {
     @Published var speedError: String?
     @Published var seekError: String?
 
+    @Published private(set) var sourceSize = CGSize.zero
     @Published private(set) var elapsed: Double = 0
     @Published private(set) var duration: Double = 0
     @Published private(set) var isPaused = true
@@ -97,7 +98,7 @@ final class VidraneMPVSession: ObservableObject {
     func load() {
         guard started, isCurrent(), !playbackLoaded else { return }
         playbackLoaded = true
-        core.panscan = UserDefaults.standard.string(forKey: "videoScaling") == "fill" ? 1 : 0
+        applyScaling(VideoScaling(rawValue: UserDefaults.standard.string(forKey: "videoScaling") ?? "") ?? .fit)
         core.subtitleDelay = UserDefaults.standard.double(forKey: "subtitleDelay")
         let fontPoints = UserDefaults.standard.double(forKey: "subtitleFontSize")
         core.subtitleScale = fontPoints > 0 ? max(0.5, min(2.0, fontPoints / 24.0)) : 1.0
@@ -124,6 +125,8 @@ final class VidraneMPVSession: ObservableObject {
             reachedEnd = false
             errorMessage = nil
             tracks = core.trackList()
+            updateSourceSize()
+            applyScaling(VideoScaling(rawValue: UserDefaults.standard.string(forKey: "videoScaling") ?? "") ?? .fit)
             restoreTrackPreferences()
             if initialResume {
                 seek(to: initialTarget)
@@ -170,6 +173,7 @@ final class VidraneMPVSession: ObservableObject {
         }
         if seekState.pending == nil, let position, position.isFinite && position >= 0 { elapsed = position }
         duration = length.isFinite && length > 0 ? length : 0
+        if sourceSize == .zero { updateSourceSize() }
         isPaused = initialResume ? desiredPaused : core.isPaused
         // mpv exposes demuxer-cache-state separately. This flag follows
         // actual playback pause state, not network connection activity.
@@ -291,9 +295,26 @@ final class VidraneMPVSession: ObservableObject {
         }
     }
 
+    private func updateSourceSize() {
+        let width = core.getPropertyDouble("video-params/dw") ?? 0
+        let height = core.getPropertyDouble("video-params/dh") ?? 0
+        if width.isFinite, height.isFinite, width > 0, height > 0 {
+            let size = CGSize(width: width, height: height)
+            if sourceSize != size { sourceSize = size }
+        }
+    }
+
+    private func applyScaling(_ mode: VideoScaling) {
+        guard started, isCurrent() else { return }
+        // The surface has the matching fixed-ratio frame; libmpv actually
+        // changes the pixel aspect so it does not letterbox inside that frame.
+        core.setPropertyString("video-aspect-override", mode.ratio.map { String($0) } ?? "-1")
+        core.panscan = mode == .fill ? 1 : 0
+    }
+
     func setScaling(_ mode: VideoScaling) {
-        guard started else { return }
-        core.panscan = mode == .fill ? 1.0 : 0.0
+        guard started, isCurrent() else { return }
+        applyScaling(mode)
         UserDefaults.standard.set(mode.rawValue, forKey: "videoScaling")
     }
 
@@ -536,6 +557,9 @@ struct VidraneMPVPlaybackView: View {
                     .modifier(VideoGestureSurface(
                         elapsed: session.elapsed, duration: session.duration,
                         active: session.isCurrent() && session.errorMessage == nil,
+                        scaling: VideoScaling(rawValue: scaling) ?? .fit,
+                        orientation: queue.videoOrientation,
+                        sourceSize: session.sourceSize,
                         volume: session.gestureVolume,
                         setVolume: session.setGestureVolume,
                         seek: { session.seek(to: $0) },
@@ -688,10 +712,11 @@ struct VidraneMPVPlaybackView: View {
                             }
                         }
                     }
+                    VideoOrientationMenu(orientation: $queue.videoOrientation)
                 } label: {
                     Image(systemName: "aspectratio")
                 }
-                .accessibilityLabel("Масштаб видео")
+                .accessibilityLabel("Пропорции и ориентация видео")
 
                 Menu {
                     Section("Аудиодорожки") {

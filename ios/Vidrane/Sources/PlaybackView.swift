@@ -256,6 +256,9 @@ struct PlaybackView: View {
             .modifier(VideoGestureSurface(
                 elapsed: elapsed, duration: duration,
                 active: isCurrent() && playbackError == nil,
+                scaling: VideoScaling(rawValue: videoScaling) ?? .fit,
+                orientation: queue.videoOrientation,
+                sourceSize: player.currentItem?.presentationSize ?? .zero,
                 volume: { Double(player.volume) },
                 setVolume: { player.volume = Float($0) },
                 seek: { seek(to: $0) },
@@ -372,10 +375,11 @@ struct PlaybackView: View {
                             }
                         }
                     }
+                    VideoOrientationMenu(orientation: $queue.videoOrientation)
                 } label: {
                     Image(systemName: "aspectratio")
                 }
-                .accessibilityLabel("Масштаб видео")
+                .accessibilityLabel("Пропорции и ориентация видео")
             }
             .font(.title2)
             .buttonStyle(.plain)
