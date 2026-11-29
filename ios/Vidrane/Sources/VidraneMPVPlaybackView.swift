@@ -28,6 +28,9 @@ final class VidraneMPVSession: ObservableObject {
     private var initialTarget = 0.0
     private var initialResume = false
     private var desiredPaused = false
+    private var interruption = AudioInterruptionPolicy()
+    @Published private(set) var effectiveRate = 1.0
+    @Published var speedError: String?
     @Published var seekError: String?
 
     @Published private(set) var elapsed: Double = 0
@@ -95,10 +98,9 @@ final class VidraneMPVSession: ObservableObject {
         core.subtitleDelay = UserDefaults.standard.double(forKey: "subtitleDelay")
         let fontPoints = UserDefaults.standard.double(forKey: "subtitleFontSize")
         core.subtitleScale = fontPoints > 0 ? max(0.5, min(2.0, fontPoints / 24.0)) : 1.0
-        core.playbackSpeed = max(0.5, min(2.0, UserDefaults.standard.double(forKey: "playbackRate") == 0
-            ? 1.0 : UserDefaults.standard.double(forKey: "playbackRate")))
+        effectiveRate = PlaybackRatePolicy.requested(handoff?.rate ?? UserDefaults.standard.double(forKey: "playbackRate"))
+        applySpeed(effectiveRate, persist: false)
         let source = request.url.isFileURL ? request.url.path : request.url.absoluteString
-        if let handoff { core.playbackSpeed = handoff.rate }
         let saved = (UserDefaults.standard.object(forKey: "resumePlayback") as? Bool ?? true)
             ? WatchHistory.shared.checkpoint(for: request.url) : nil
         initialTarget = handoff?.position ?? saved?.seconds ?? 0
@@ -154,7 +156,7 @@ final class VidraneMPVSession: ObservableObject {
             else if let position, position < 5 { WatchHistory.shared.remove(url: request.url) }
             if initialResume {
                 initialResume = false
-                if !seekState.failed && !desiredPaused { core.play() }
+                if !seekState.failed && !desiredPaused && !interruption.interrupted { core.play() }
             }
             lastSaved = Date()
         }
@@ -171,6 +173,12 @@ final class VidraneMPVSession: ObservableObject {
 
     func togglePause() {
         guard started, isCurrent() else { return }
+        if interruption.interrupted {
+            interruption.userPaused()
+            desiredPaused = true
+            core.pause()
+            return
+        }
         if initialResume {
             desiredPaused.toggle()
             isPaused = desiredPaused
@@ -194,10 +202,56 @@ final class VidraneMPVSession: ObservableObject {
         seek(to: elapsed + seconds)
     }
 
-    func setSpeed(_ value: Double) {
-        let clamped = max(0.5, min(2, value))
-        core.playbackSpeed = clamped
-        UserDefaults.standard.set(clamped, forKey: "playbackRate")
+    private func applySpeed(_ value: Double, persist: Bool) {
+        guard started, isCurrent() else { return }
+        let rate = PlaybackRatePolicy.requested(value)
+        let result = core.setPropertyDouble("speed", rate)
+        guard result >= 0 else {
+            speedError = "libmpv не смог применить выбранную скорость."
+            return
+        }
+        effectiveRate = PlaybackRatePolicy.requested(core.playbackSpeed)
+        if persist { UserDefaults.standard.set(rate, forKey: "playbackRate") }
+    }
+
+    func setSpeed(_ value: Double) { applySpeed(value, persist: true) }
+
+    func handleAudio(_ event: PlaybackAudioEvent) {
+        guard started, isCurrent() else { return }
+        switch event {
+        case .began:
+            let wasPlaying = initialResume ? !desiredPaused : !core.isPaused
+            if interruption.begin(wasPlaying: wasPlaying) {
+                savePosition()
+                core.pause()
+                isPaused = true
+            }
+        case .ended(let shouldResume):
+            let wasInterrupted = interruption.interrupted
+            let resume = interruption.end(systemAllowsResume: shouldResume)
+            guard wasInterrupted else { return }
+            desiredPaused = !resume
+            if resume && !initialResume { core.play() }
+        case .outputRemoved:
+            interruption.userPaused()
+            desiredPaused = true
+            core.pause()
+            savePosition()
+        }
+    }
+
+    func sceneChanged(_ phase: ScenePhase, allowBackgroundAudio: Bool) {
+        guard started, isCurrent() else { return }
+        if phase != .active { tick(); savePosition() }
+        // Do not promise background OpenGL rendering. Audio-only files
+        // may continue under the existing iOS audio background mode.
+        if phase == .background && (!allowBackgroundAudio || !fileReady ||
+            tracks.contains(where: { $0.type == .video })) {
+            interruption.userPaused()
+            desiredPaused = true
+            core.pause()
+            isPaused = true
+        }
     }
 
     func setScaling(_ mode: VideoScaling) {
@@ -283,7 +337,7 @@ final class VidraneMPVSession: ObservableObject {
         let position = seekState.pending?.target ?? (fileReady ? elapsed : handoff?.position ?? saved?.seconds ?? 0)
         return PlaybackHandoff(position: position,
             paused: initialResume ? desiredPaused : fileReady ? isPaused : handoff?.paused ?? false,
-            rate: started ? core.playbackSpeed : handoff?.rate ?? 1)
+            rate: started ? effectiveRate : handoff?.rate ?? 1)
     }
 
     func finish() {
@@ -358,6 +412,8 @@ struct VidraneMPVPlaybackView: View {
     @EnvironmentObject private var library: MediaLibrary
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("backgroundAudio") private var backgroundAudio = true
     @StateObject private var session: VidraneMPVSession
     @State private var showControls = true
     @State private var pickingSubtitle = false
@@ -448,6 +504,20 @@ struct VidraneMPVPlaybackView: View {
         }
         .background(.black)
         .onReceive(ticker) { _ in session.tick() }
+        .onChange(of: scenePhase) { phase in
+            session.sceneChanged(phase, allowBackgroundAudio: backgroundAudio)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { event in
+            if let audio = PlaybackAudioEvent(interruption: event) { session.handleAudio(audio) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { event in
+            if let audio = PlaybackAudioEvent(routeChange: event) { session.handleAudio(audio) }
+        }
+        .alert("Скорость", isPresented: Binding(
+            get: { session.speedError != nil }, set: { if !$0 { session.speedError = nil } }
+        )) {
+            Button("OK", role: .cancel) { session.speedError = nil }
+        } message: { Text(session.speedError ?? "") }
         .alert("Перемотка", isPresented: Binding(
             get: { session.seekError != nil }, set: { if !$0 { session.seekError = nil } }
         )) {
@@ -523,13 +593,15 @@ struct VidraneMPVPlaybackView: View {
                 }
 
                 Menu {
-                    ForEach([0.5, 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
-                        Button(String(format: "%g×", rate)) {
-                            session.setSpeed(rate)
+                    ForEach(PlaybackRatePolicy.choices, id: \.self) { rate in
+                        Button { session.setSpeed(rate) } label: {
+                            if rate == session.effectiveRate {
+                                Label(String(format: "%g×", rate), systemImage: "checkmark")
+                            } else { Text(String(format: "%g×", rate)) }
                         }
                     }
                 } label: {
-                    Image(systemName: "speedometer")
+                    Text(String(format: "%g×", session.effectiveRate)).font(.footnote.monospacedDigit())
                 }
 
                 Menu {

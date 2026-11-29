@@ -26,7 +26,9 @@ jobs:
           /tmp/vidrane-path-smoke
           swiftc ios/Vidrane/Sources/OperationState.swift tests/OperationStateSmoke.swift -o /tmp/vidrane-state-smoke
           /tmp/vidrane-state-smoke
-          swiftc ios/Vidrane/Sources/PlaybackRoute.swift tests/PlaybackRouteSmoke.swift -o /tmp/vidrane-route-smoke
+          swiftc ios/Vidrane/Sources/PlaybackRatePolicy.swift tests/PlaybackRateSmoke.swift -o /tmp/vidrane-rate-smoke
+          /tmp/vidrane-rate-smoke
+          swiftc ios/Vidrane/Sources/PlaybackRatePolicy.swift ios/Vidrane/Sources/PlaybackRoute.swift tests/PlaybackRouteSmoke.swift -o /tmp/vidrane-route-smoke
           /tmp/vidrane-route-smoke
           swiftc ios/Vidrane/Sources/PlaybackSeek.swift tests/PlaybackSeekSmoke.swift -o /tmp/vidrane-seek-smoke
           /tmp/vidrane-seek-smoke

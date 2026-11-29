@@ -6,6 +6,11 @@ import UniformTypeIdentifiers
 struct PlaybackView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("playbackRate") private var playbackRate = 1.0
+    @AppStorage("backgroundAudio") private var backgroundAudio = true
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var interruption = AudioInterruptionPolicy()
+    @State private var rateReady = false
+    @State private var effectiveRate = 1.0
     @AppStorage("playerPresentation") private var playerPresentation = PlayerPresentation.vidrane.rawValue
     @AppStorage("resumePlayback") private var resumePlayback = true
     @AppStorage("videoScaling") private var videoScaling = VideoScaling.fit.rawValue
@@ -121,6 +126,20 @@ struct PlaybackView: View {
         .onAppear(perform: start)
         .onReceive(progressTicker) { _ in
             updateProgress()
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase != .active { saveCheckpoint() }
+            if phase == .background && !backgroundAudio {
+                interruption.userPaused()
+                desiredPlaying = false
+                player.pause()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { event in
+            if let audio = PlaybackAudioEvent(interruption: event) { handleAudio(audio) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { event in
+            if let audio = PlaybackAudioEvent(routeChange: event) { handleAudio(audio) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { message in
             guard isCurrent(), !reachedEnd, let ended = message.object as? AVPlayerItem,
@@ -299,18 +318,25 @@ struct PlaybackView: View {
                 .accessibilityLabel("Вперёд на 10 секунд")
 
                 Menu {
-                    ForEach([0.5, 1.0, 1.25, 1.5, 2.0], id: \.self) { speed in
+                    ForEach(PlaybackRatePolicy.choices, id: \.self) { speed in
                         Button {
                             playbackRate = speed
-                            if playing {
-                                player.rate = Float(speed)
-                            }
+                            updateRate()
+                            if desiredPlaying && !initialResume && !interruption.interrupted { playAtEffectiveRate() }
                         } label: {
-                            Text(String(format: "%g×", speed))
+                            if speed == playbackRate {
+                                Label(String(format: "%g×", speed), systemImage: "checkmark")
+                            } else {
+                                Text(String(format: "%g×", speed))
+                            }
                         }
+                        .disabled(rateReady && nativeRate(speed) != speed)
+                    }
+                    if effectiveRate != PlaybackRatePolicy.requested(playbackRate) {
+                        Text("Запрошено \(String(format: "%g×", playbackRate)); доступно \(String(format: "%g×", effectiveRate))")
                     }
                 } label: {
-                    Text(String(format: "%g×", playbackRate))
+                    Text(String(format: "%g×", effectiveRate))
                         .font(.footnote.monospacedDigit())
                 }
                 .accessibilityLabel("Скорость воспроизведения")
@@ -501,6 +527,10 @@ struct PlaybackView: View {
         pendingDuration = saved?.duration ?? 0
         desiredPlaying = !(handoff?.paused ?? false)
         if let handoff { playbackRate = handoff.rate }
+        playbackRate = PlaybackRatePolicy.requested(playbackRate)
+        rateReady = false
+        effectiveRate = 1
+        player.audiovisualBackgroundPlaybackPolicy = backgroundAudio ? .continuesIfPossible : .pauses
         failureReported = false
         waitingToResume = pendingResume > 0
         initialResume = waitingToResume
@@ -519,7 +549,7 @@ struct PlaybackView: View {
         }
         player.replaceCurrentItem(with: item)
         loadTracks(for: item)
-        if desiredPlaying && !initialResume { player.playImmediately(atRate: Float(playbackRate)) }
+        if desiredPlaying && !initialResume { playAtEffectiveRate() }
         updateProgress()
     }
 
@@ -573,6 +603,12 @@ struct PlaybackView: View {
             return
         }
 
+        if item.status == .readyToPlay && !rateReady {
+            rateReady = true
+            updateRate()
+            if desiredPlaying && !initialResume && !interruption.interrupted { playAtEffectiveRate() }
+        }
+
         // Wait until the AVPlayerItem is ready before seeking. Never let the
         // initial 0:00 playback overwrite the previous saved checkpoint.
         if waitingToResume && !seekingToResume && item.status == .readyToPlay {
@@ -585,7 +621,7 @@ struct PlaybackView: View {
                 issueSeek(target, item: item)
             } else {
                 initialResume = false
-                if desiredPlaying { player.playImmediately(atRate: Float(playbackRate)) }
+                if desiredPlaying { playAtEffectiveRate() }
             }
         }
 
@@ -596,7 +632,7 @@ struct PlaybackView: View {
         let length = item.duration.seconds
         duration = length.isFinite && length > 0 ? length : 0
         playing = player.timeControlStatus == .playing
-        if !waitingToResume && !seekingToResume {
+        if !waitingToResume && !seekingToResume && !interruption.interrupted {
             desiredPlaying = player.timeControlStatus != .paused
         }
 
@@ -611,12 +647,55 @@ struct PlaybackView: View {
         return PlaybackHandoff(position: position, paused: !desiredPlaying, rate: playbackRate)
     }
 
+    private func nativeRate(_ value: Double) -> Double {
+        let item = player.currentItem
+        return PlaybackRatePolicy.native(value, ready: item?.status == .readyToPlay,
+            slow: item?.canPlaySlowForward == true, fast: item?.canPlayFastForward == true)
+    }
+
+    private func updateRate() { effectiveRate = nativeRate(playbackRate) }
+
+    private func playAtEffectiveRate() {
+        guard !interruption.interrupted, desiredPlaying else { return }
+        updateRate()
+        player.playImmediately(atRate: Float(effectiveRate))
+    }
+
+    private func handleAudio(_ event: PlaybackAudioEvent) {
+        guard isCurrent(), player.currentItem != nil else { return }
+        switch event {
+        case .began:
+            if interruption.begin(wasPlaying: desiredPlaying) {
+                saveCheckpoint()
+                player.pause()
+                playing = false
+            }
+        case .ended(let shouldResume):
+            let wasInterrupted = interruption.interrupted
+            let resume = interruption.end(systemAllowsResume: shouldResume)
+            guard wasInterrupted else { return }
+            desiredPlaying = resume
+            if resume && !initialResume { playAtEffectiveRate() }
+        case .outputRemoved:
+            interruption.userPaused()
+            desiredPlaying = false
+            player.pause()
+            saveCheckpoint()
+        }
+    }
+
     private func togglePlaying() {
         guard isCurrent() else { return }
+        if interruption.interrupted {
+            interruption.userPaused()
+            desiredPlaying = false
+            player.pause()
+            return
+        }
         desiredPlaying.toggle()
         if initialResume { return }
         if desiredPlaying {
-            player.playImmediately(atRate: Float(playbackRate))
+            playAtEffectiveRate()
         } else {
             player.pause()
         }
@@ -656,7 +735,7 @@ struct PlaybackView: View {
                 if initialResume {
                     initialResume = false
                     if completed && desiredPlaying {
-                        player.playImmediately(atRate: Float(playbackRate))
+                        playAtEffectiveRate()
                     }
                 }
                 if !completed { seekError = "Не удалось завершить перемотку." }

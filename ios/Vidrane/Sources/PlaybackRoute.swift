@@ -14,7 +14,7 @@ struct PlaybackHandoff: Equatable {
     init(position: Double, paused: Bool, rate: Double) {
         self.position = position.isFinite ? max(0, position) : 0
         self.paused = paused
-        self.rate = rate.isFinite && rate > 0 ? min(2, max(0.5, rate)) : 1
+        self.rate = PlaybackRatePolicy.requested(rate)
     }
 
     func target(duration: Double) -> Double {

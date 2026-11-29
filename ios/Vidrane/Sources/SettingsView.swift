@@ -4,6 +4,7 @@ struct SettingsView: View {
     @AppStorage("showExtensions") private var showExtensions = true
     @AppStorage("keepScreenOn") private var keepScreenOn = true
     @AppStorage("playbackRate") private var playbackRate = 1.0
+    @AppStorage("backgroundAudio") private var backgroundAudio = true
     @AppStorage("playerPresentation") private var playerPresentation = PlayerPresentation.vidrane.rawValue
     @AppStorage("resumePlayback") private var resumePlayback = true
     @AppStorage("resumeMode") private var storedResumeMode = ""
@@ -59,13 +60,14 @@ struct SettingsView: View {
                     Label("Очистить историю просмотра", systemImage: "trash")
                 }
                 Toggle("Не выключать экран во время просмотра", isOn: $keepScreenOn)
+                Toggle("Фоновое аудио", isOn: $backgroundAudio)
                 Picker("Начальная скорость", selection: $playbackRate) {
-                    Text("0,5×").tag(0.5)
-                    Text("1×").tag(1.0)
-                    Text("1,25×").tag(1.25)
-                    Text("1,5×").tag(1.5)
-                    Text("2×").tag(2.0)
+                    ForEach(PlaybackRatePolicy.choices, id: \.self) { rate in
+                        Text(String(format: "%g×", rate)).tag(rate)
+                    }
                 }
+                Text("Скорости до 4× зависят от движка и файла. Фоновое видео libmpv приостанавливается; фоновое аудио зависит от возможностей iOS.")
+                    .font(.footnote).foregroundStyle(.secondary)
             } header: {
                 Text("Воспроизведение")
             } footer: {
