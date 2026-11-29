@@ -83,6 +83,17 @@ int main(int argc, char **argv) {
     wait_event(p, MPV_EVENT_FILE_LOADED, -1);
     wait_event(p, MPV_EVENT_PLAYBACK_RESTART, -1);
     require(integer(p, "track-list/count") == 5, "expected five embedded tracks");
+    char *codec = mpv_get_property_string(p, "video-codec");
+    require(codec && codec[0] != '\0', "missing codec diagnostics");
+    mpv_free(codec);
+    char *pixel = mpv_get_property_string(p, "video-params/pixelformat");
+    require(pixel && pixel[0] != '\0', "missing pixel format diagnostics");
+    mpv_free(pixel);
+    // A null video output does not exercise a GPU color pipeline.
+    // Query what this backend reports without claiming visual processing.
+    char *hwdec = mpv_get_property_string(p, "hwdec-current");
+    printf("Headless active hwdec: %s\n", hwdec ? hwdec : "unavailable");
+    mpv_free(hwdec);
     int64_t japanese = -1;
     for (int64_t i = 0; i < 5; i++) {
         char key[96];

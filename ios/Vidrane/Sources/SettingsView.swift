@@ -100,6 +100,11 @@ struct SettingsView: View {
                             .tag(DecoderPreference.libmpv.rawValue)
                     }
                 }
+                LabeledContent("VideoToolbox H.264", value: HardwareVideoCapabilities.h264 ? "Поддерживается" : "Не заявлено")
+                LabeledContent("VideoToolbox HEVC", value: HardwareVideoCapabilities.hevc ? "Поддерживается" : "Не заявлено")
+                LabeledContent("VideoToolbox MPEG-4", value: HardwareVideoCapabilities.mpeg4 ? "Поддерживается" : "Не заявлено")
+                Text("Проверка семейства кодеков не подтверждает конкретный профиль, High 10, разрешение или активное аппаратное декодирование.")
+                    .font(.footnote).foregroundStyle(.secondary)
                 LabeledContent(
                     "libmpv установлен",
                     value: PlaybackDecoderAvailability.hasLibmpv ? "Да" : "Нет"

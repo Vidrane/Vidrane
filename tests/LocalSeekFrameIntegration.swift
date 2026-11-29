@@ -52,6 +52,11 @@ struct LocalSeekFrameIntegration {
         precondition(LocalSeekFrameGenerator.make(url: URL(string: "https://example.invalid/video.mp4")!) == nil)
         guard let generator = LocalSeekFrameGenerator.make(url: url) else { throw FrameFixtureError.create }
         let frame = try await generator.image(at: CMTime(seconds: 1, preferredTimescale: 600))
+        let diagnostics = await NativeVideoDiagnostics.inspect(AVURLAsset(url: url))
+        precondition(diagnostics.codec == "avc1" || diagnostics.codec == "avc3")
+        precondition(diagnostics.hardwareDecoder == nil)
+        print("Native format description codec: \(diagnostics.codec ?? "unknown")")
+        print("Runner VideoToolbox family support: H264=\(HardwareVideoCapabilities.h264) HEVC=\(HardwareVideoCapabilities.hevc) MPEG4=\(HardwareVideoCapabilities.mpeg4)")
         precondition(frame.image.width > 0 && frame.image.width <= 256)
         precondition(frame.image.height > 0 && frame.image.height <= 144)
         precondition(abs(frame.actualTime.seconds - 1) <= 0.5)

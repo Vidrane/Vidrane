@@ -85,7 +85,7 @@ jobs:
         if: matrix.profile == 'Personal'
         timeout-minutes: 3
         run: |
-          swiftc ios/Vidrane/Sources/LocalSeekFrameGenerator.swift tests/LocalSeekFrameIntegration.swift -o /tmp/vidrane-frame-integration
+          swiftc ios/Vidrane/Sources/LocalSeekFrameGenerator.swift ios/Vidrane/Sources/VideoProcessingPolicy.swift ios/Vidrane/Sources/NativeVideoDiagnostics.swift ios/Vidrane/Sources/HardwareVideoCapabilities.swift tests/LocalSeekFrameIntegration.swift -o /tmp/vidrane-frame-integration
           /tmp/vidrane-frame-integration "$RUNNER_TEMP/native-fixtures/seek-preview.mp4"
       - name: Swift remote transfer and loopback integration
         if: matrix.profile == 'Personal'
