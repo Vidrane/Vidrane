@@ -13,7 +13,8 @@ enum NativeVideoDiagnostics {
             UInt8(truncatingIfNeeded: subtype >> 16), UInt8(truncatingIfNeeded: subtype >> 8),
             UInt8(truncatingIfNeeded: subtype)]
         result.codec = String(bytes: bytes, encoding: .ascii)
-        let extensions = CMFormatDescriptionGetExtensions(format) as NSDictionary
+        guard let rawExtensions = CMFormatDescriptionGetExtensions(format) else { return result }
+        let extensions = rawExtensions as NSDictionary
         result.matrix = extensions[kCMFormatDescriptionExtension_YCbCrMatrix] as? String
         result.primaries = extensions[kCMFormatDescriptionExtension_ColorPrimaries] as? String
         result.transfer = extensions[kCMFormatDescriptionExtension_TransferFunction] as? String
