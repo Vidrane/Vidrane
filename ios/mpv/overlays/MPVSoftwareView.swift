@@ -33,6 +33,10 @@ public final class MPVSoftwareView: UIView {
 
     /// Stop producing frames while the app is inactive. The render context
     /// remains valid and a new frame is requested when foregrounded.
+    public func setVidraneTimeline(_ timeline: MPVSampleTimeline) {
+        sampleOutput?.updateTimeline(timeline)
+    }
+
     public func setVidraneSuspended(_ value: Bool) {
         renderQueue.async { [weak self] in
             guard let self, !self.stopped else { return }

@@ -51,10 +51,21 @@ final class VidraneMPVSession: ObservableObject {
     @Published private(set) var renderMetrics: MPVRenderSnapshot?
     private var rendererMetricsSource: MPVRenderMetrics?
     private var suspendRenderer: ((Bool) -> Void)?
+    private var updateRendererTimeline: ((MPVSampleTimeline) -> Void)?
 
-    func registerMetrics(_ metrics: MPVRenderMetrics, suspend: ((Bool) -> Void)? = nil) {
+    func registerMetrics(_ metrics: MPVRenderMetrics, suspend: ((Bool) -> Void)? = nil,
+                         timeline: ((MPVSampleTimeline) -> Void)? = nil) {
         rendererMetricsSource = metrics
         suspendRenderer = suspend
+        updateRendererTimeline = timeline
+    }
+
+    private func publishRendererTimeline(position: Double?, seeking: Bool) {
+        guard let publish = updateRendererTimeline,
+              let position, let timeline = MPVSampleTimeline(position: position, duration: duration,
+                rate: (isPaused || isBuffering || interruption.interrupted || sleepPaused) ? 0 : effectiveRate,
+                seeking: seeking) else { return }
+        publish(timeline)
     }
     var canRestartRenderer: Bool {
         rendererFailed || (!initialResume && seekState.pending == nil && (fileReady || errorMessage != nil))
@@ -235,6 +246,8 @@ final class VidraneMPVSession: ObservableObject {
         // mpv exposes demuxer-cache-state separately. This flag follows
         // actual playback pause state, not network connection activity.
         isBuffering = core.getPropertyBool("paused-for-cache") ?? false
+        publishRendererTimeline(position: position,
+            seeking: seekState.pending != nil || core.getPropertyBool("seeking") == true)
         if Date().timeIntervalSince(lastSaved) >= 5 {
             savePosition()
         }
@@ -279,6 +292,7 @@ final class VidraneMPVSession: ObservableObject {
                 now: ProcessInfo.processInfo.systemUptime) else { return }
         reachedEnd = false
         seekError = nil
+        publishRendererTimeline(position: core.timePosition ?? elapsed, seeking: true)
         let result = core.command(["seek", String(pending.target), "absolute+exact"])
         if result < 0 {
             _ = seekState.complete(pending.id, succeeded: false)
@@ -763,6 +777,7 @@ final class VidraneMPVSession: ObservableObject {
         importedSubtitles.removeAll()
         rendererMetricsSource = nil
         suspendRenderer = nil
+        updateRendererTimeline = nil
         detachRenderer = nil
     }
 }
@@ -803,6 +818,8 @@ private struct MPVRenderSurface: UIViewRepresentable {
                         try video.attachRenderContext()
                         session.registerMetrics(video.vidraneMetrics, suspend: { [weak video] value in
                             video?.setVidraneSuspended(value)
+                        }, timeline: { [weak video] value in
+                            video?.setVidraneTimeline(value)
                         })
                         video.onRenderError = { [weak session] _ in
                             session?.reportRendererFailure(backend)

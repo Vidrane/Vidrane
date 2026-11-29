@@ -27,15 +27,16 @@ struct MPVPixelFrame {
             provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 
-    /// Immediate presentation is appropriate for the foreground output:
-    /// libmpv controls A/V timing. This is NOT a media-time PiP timebase.
-    func makeImmediateSample() -> CMSampleBuffer? {
-        guard hostTime.isFinite, hostTime >= 0, hostTime < Double(Int64.max / 1_000_000) else { return nil }
+    /// Immediate presentation leaves A/V scheduling to libmpv. A sample
+    /// surface may supply an estimated media timestamp instead of host time.
+    func makeImmediateSample(presentationSeconds: Double? = nil) -> CMSampleBuffer? {
+        let timestamp = presentationSeconds ?? hostTime
+        guard timestamp.isFinite, timestamp >= 0, timestamp < Double(Int64.max / 1_000_000) else { return nil }
         var format: CMVideoFormatDescription?
         guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault,
             imageBuffer: buffer, formatDescriptionOut: &format) == noErr, let format else { return nil }
         var timing = CMSampleTimingInfo(duration: .invalid,
-            presentationTimeStamp: CMTime(seconds: hostTime, preferredTimescale: 1_000_000),
+            presentationTimeStamp: CMTime(seconds: timestamp, preferredTimescale: 1_000_000),
             decodeTimeStamp: .invalid)
         var sample: CMSampleBuffer?
         guard CMSampleBufferCreateReadyWithImageBuffer(allocator: kCFAllocatorDefault,

@@ -26,6 +26,9 @@ struct PixelFrameSmoke {
         guard let sample = frame.makeImmediateSample() else { fatalError("sample conversion") }
         precondition(CMSampleBufferGetImageBuffer(sample) === buffer)
         precondition(CMSampleBufferGetPresentationTimeStamp(sample).seconds == 1)
+        let mediaSample = frame.makeImmediateSample(presentationSeconds: 12.5)!
+        precondition(CMSampleBufferGetPresentationTimeStamp(mediaSample).seconds == 12.5)
+        precondition(frame.makeImmediateSample(presentationSeconds: .nan) == nil)
         let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)!
         let entry = CFArrayGetValueAtIndex(attachments, 0)!
         let dictionary = unsafeBitCast(entry, to: CFDictionary.self)

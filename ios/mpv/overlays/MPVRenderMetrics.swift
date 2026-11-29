@@ -2,7 +2,7 @@ import Foundation
 
 // Submitted means accepted by the output, not scanned out by the screen.
 // Skips are missed render opportunities, not necessarily distinct frames.
-enum MPVFrameResult { case submitted, skipped, failed }
+enum MPVFrameResult: Equatable { case submitted, skipped, failed }
 
 public struct MPVRenderSnapshot: Equatable {
     public let prepared: UInt64
