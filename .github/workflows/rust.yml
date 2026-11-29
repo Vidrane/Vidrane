@@ -38,3 +38,9 @@ jobs:
           cc -std=c11 -Wall -Wextra -Werror tests/mpv_playback_smoke.c \
             $(pkg-config --cflags --libs mpv) -lm -o /tmp/vidrane-mpv-smoke
           /tmp/vidrane-mpv-smoke target/media-fixtures/multitrack.mkv target/media-fixtures/corrupt.mkv
+      - name: Test actual software-rendered video pixels
+        timeout-minutes: 3
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror tests/mpv_software_render_smoke.c \
+            $(pkg-config --cflags --libs mpv) -o /tmp/vidrane-mpv-software
+          /tmp/vidrane-mpv-software target/media-fixtures/multitrack.mkv

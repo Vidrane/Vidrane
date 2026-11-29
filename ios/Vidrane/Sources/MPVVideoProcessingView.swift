@@ -99,6 +99,14 @@ struct MPVVideoProcessingView: View {
                 if let error = session.processingError {
                     Section { Text(error).foregroundStyle(.red) }
                 }
+                Section("Рендерер") {
+                    LabeledContent("Выбранный режим", value: session.rendererPreference.title)
+                    LabeledContent("Активный вывод", value: session.renderer?.title ?? "Не определён")
+                    if session.renderer == .software {
+                        Text("CPU-вывод ограничен размером поверхности и частотой обновлений. HDR и часть GPU-фильтров могут не поддерживаться.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
                 VideoDiagnosticsView(diagnostics: session.diagnostics)
             }
             .navigationTitle("Изображение")

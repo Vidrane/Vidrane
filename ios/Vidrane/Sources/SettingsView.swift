@@ -121,7 +121,7 @@ struct SettingsView: View {
                             Text(renderer.title).tag(renderer.rawValue)
                         }
                     }
-                    Text("Авто: OpenGL ES, затем CPU при ошибке создания контекста. Software ограничен 720p / 30 кадрами в секунду и использует программное декодирование. Изменения применяются к следующему файлу.")
+                    Text("Авто: OpenGL ES, затем CPU при ошибке создания контекста. Software ограничен поверхностью до 1280×720 (или 720×1280) и обновлением до 30 кадров в секунду и использует программное декодирование. Изменения применяются к следующему файлу.")
                         .font(.footnote).foregroundStyle(.secondary)
                     Picker("libmpv: декодирование", selection: $mpvHardwareDecode) {
                         Text("VideoToolbox (аппаратное)").tag("videotoolbox")
