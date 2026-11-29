@@ -142,6 +142,15 @@ struct PlaybackView: View {
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { event in
             if let audio = PlaybackAudioEvent(routeChange: event) { handleAudio(audio) }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemFailedToPlayToEndTime)) { message in
+            guard isCurrent(), let item = message.object as? AVPlayerItem,
+                  item === player.currentItem, !failureReported else { return }
+            failureReported = true
+            playbackError = "Воспроизведение прервано из-за ошибки источника или декодера."
+            operationState = .failed
+            player.pause()
+            onTryLibmpv?(snapshot(), true)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { message in
             guard isCurrent(), !reachedEnd, let ended = message.object as? AVPlayerItem,
                   ended === player.currentItem else { return }
@@ -154,7 +163,11 @@ struct PlaybackView: View {
         .alert("Перемотка", isPresented: Binding(
             get: { seekError != nil }, set: { if !$0 { seekError = nil } }
         )) {
-            Button("OK", role: .cancel) { seekError = nil }
+            Button("Повторить") {
+                if let target = seekState.failedTarget { seek(to: target) }
+            }
+            Button("Остаться на текущей позиции") { acceptCurrentPosition() }
+            Button("Закрыть", role: .cancel) { seekError = nil }
         } message: { Text(seekError ?? "") }
         .fileImporter(
             isPresented: $importingExternalSubtitles,
@@ -626,7 +639,7 @@ struct PlaybackView: View {
         operationState = OperationState.playback(
             loaded: item.status == .readyToPlay,
             buffering: player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
-            failed: item.status == .failed || player.status == .failed,
+            failed: failureReported || item.status == .failed || player.status == .failed,
             ended: reachedEnd
         )
         if operationState == .failed {
@@ -749,6 +762,15 @@ struct PlaybackView: View {
         waitingToResume = false
         reachedEnd = false
         issueSeek(seconds, item: item)
+    }
+
+    private func acceptCurrentPosition() {
+        guard isCurrent(), let item = player.currentItem, item.status == .readyToPlay else { return }
+        let actual = player.currentTime().seconds
+        guard seekState.acceptCurrent(position: actual, seeking: false) else { return }
+        elapsed = actual
+        if actual < 5 { watchHistory.remove(url: request.url) }
+        else { saveCheckpoint() }
     }
 
     private func issueSeek(_ seconds: Double, item: AVPlayerItem) {

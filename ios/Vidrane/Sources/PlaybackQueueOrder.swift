@@ -64,6 +64,27 @@ struct PlaybackQueueOrder: Equatable {
         }
     }
 
+    /// Bounded traversal; never visit the same slot twice when Repeat All
+    /// wraps, and never silently replace Repeat One with a different item.
+    func candidates(_ step: PlaybackQueueStep) -> [Int] {
+        var copy = self
+        var visited = Set<Int>()
+        var result: [Int] = []
+        while let index = copy.advance(step), visited.insert(index).inserted {
+            if index == current && !(step == .ended && result.isEmpty &&
+                (repeatMode == .one || count == 1)) { break }
+            result.append(index)
+            if step == .ended && repeatMode == .one { break }
+        }
+        return result
+    }
+
+    mutating func select(_ index: Int) -> Bool {
+        guard let position = order.firstIndex(of: index) else { return false }
+        cursor = position
+        return true
+    }
+
     mutating func advance(_ step: PlaybackQueueStep) -> Int? {
         guard let target = destination(step) else { return nil }
         cursor = target

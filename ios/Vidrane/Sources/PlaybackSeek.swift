@@ -14,6 +14,7 @@ struct PlaybackSeek {
 
     private(set) var pending: Pending?
     private(set) var failed = false
+    private(set) var failedTarget: Double?
 
     mutating func begin(_ seconds: Double, duration: Double, now: TimeInterval) -> Pending? {
         guard seconds.isFinite, now.isFinite else { return nil }
@@ -21,13 +22,15 @@ struct PlaybackSeek {
         let item = Pending(id: UUID(), target: target, began: now)
         pending = item
         failed = false
+        failedTarget = nil
         return item
     }
 
     mutating func complete(_ id: UUID, succeeded: Bool) -> Bool {
-        guard pending?.id == id else { return false }
+        guard let item = pending, item.id == id else { return false }
         pending = nil
         failed = !succeeded
+        failedTarget = succeeded ? nil : item.target
         return true
     }
 
@@ -53,6 +56,16 @@ struct PlaybackSeek {
         }
     }
 
-    mutating func cancel() { pending = nil; failed = false }
+    /// Only an explicit user decision may release the checkpoint guard
+    /// after a failure; a stale completion must never do so.
+    mutating func acceptCurrent(position: Double?, seeking: Bool?) -> Bool {
+        guard failed, pending == nil, seeking == false,
+              let position, position.isFinite, position >= 0 else { return false }
+        failed = false
+        failedTarget = nil
+        return true
+    }
+
+    mutating func cancel() { pending = nil; failed = false; failedTarget = nil }
     var permitsCheckpoint: Bool { pending == nil && !failed }
 }

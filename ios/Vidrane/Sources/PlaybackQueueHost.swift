@@ -8,6 +8,7 @@ final class PlaybackQueueController: ObservableObject {
     @Published private(set) var current: PlaybackRequest
     @Published private(set) var order: PlaybackQueueOrder?
     @Published var errorMessage: String?
+    @Published private(set) var skippedCount = 0
     private let items: [LocalMedia]
 
     init(request: PlaybackRequest) {
@@ -21,15 +22,24 @@ final class PlaybackQueueController: ObservableObject {
     func isCurrent(_ id: UUID) -> Bool { current.id == id }
 
     func move(_ step: PlaybackQueueStep, from id: UUID, library: MediaLibrary) {
-        guard isCurrent(id), var updated = order,
-              let index = updated.advance(step) else { return }
-        do {
-            let next = try library.localPlaybackRequest(items[index])
-            order = updated
-            current = next
-        } catch {
-            errorMessage = SafeNetworkError.message(error)
+        guard isCurrent(id), var updated = order else { return }
+        let candidates = updated.candidates(step)
+        guard !candidates.isEmpty else { return }
+        var skipped = 0
+        for index in candidates {
+            do {
+                let next = try library.localPlaybackRequest(items[index])
+                guard updated.select(index) else { return }
+                skippedCount += skipped
+                order = updated
+                current = next
+                return
+            } catch {
+                skipped += 1
+            }
         }
+        skippedCount += skipped
+        errorMessage = "Нет доступных файлов в этом направлении."
     }
 
     func setRepeat(_ mode: PlaybackRepeat, from id: UUID) {
@@ -88,6 +98,9 @@ struct PlaybackQueueControls: View {
                         queue.move(.next, from: requestID, library: library)
                     } label: { Label("Следующий файл", systemImage: "forward.end.fill") }
                     .disabled(order.destination(.next) == nil)
+                }
+                if queue.skippedCount > 0 {
+                    Text("Пропущено недоступных файлов: \(queue.skippedCount)")
                 }
                 Section("Порядок") {
                     ForEach(PlaybackRepeat.allCases, id: \.self) { mode in

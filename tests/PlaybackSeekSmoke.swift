@@ -19,7 +19,12 @@ struct PlaybackSeekSmoke {
         let third = state.begin(999, duration: 100, now: 6)!
         precondition(third.target == 100)
         state.observe(position: nil, seeking: nil, now: 22)
-        precondition(state.failed && !state.permitsCheckpoint)
+        precondition(state.failed && !state.permitsCheckpoint && state.failedTarget == 100)
+        precondition(!state.acceptCurrent(position: 10, seeking: true))
+        precondition(!state.acceptCurrent(position: .nan, seeking: false))
+        precondition(!state.complete(third.id, succeeded: true))
+        precondition(state.acceptCurrent(position: 10, seeking: false))
+        precondition(state.permitsCheckpoint && state.failedTarget == nil)
         let fourth = state.begin(0, duration: .nan, now: 23)!
         precondition(state.complete(fourth.id, succeeded: true))
         precondition(state.permitsCheckpoint)

@@ -34,6 +34,18 @@ struct PlaybackQueueSmoke {
         precondition(single.advance(.ended) == 0 && single.advance(.next) == nil)
         single.repeatMode = .all
         precondition(single.advance(.ended) == 0 && single.advance(.previous) == nil)
-        print("Playback queue ordering, repeat, shuffle and boundaries passed")
+        var bounded = PlaybackQueueOrder(count: 4, start: 2)!
+        precondition(bounded.candidates(.next) == [3])
+        precondition(bounded.candidates(.previous) == [1, 0])
+        bounded.repeatMode = .all
+        precondition(bounded.candidates(.next) == [3, 0, 1])
+        precondition(bounded.candidates(.previous) == [1, 0, 3])
+        bounded.repeatMode = .one
+        precondition(bounded.candidates(.ended) == [2])
+        precondition(bounded.candidates(.next) == [3])
+        precondition(bounded.select(0) && bounded.current == 0)
+        precondition(!bounded.select(9))
+        precondition(single.candidates(.ended) == [0])
+        print("Playback queue ordering, repeat, shuffle, bounded missing-file traversal passed")
     }
 }

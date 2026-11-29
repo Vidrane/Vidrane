@@ -137,6 +137,7 @@ final class VidraneMPVSession: ObservableObject {
             }
         case .shutdown:
             isPaused = true
+            if !reachedEnd { errorMessage = "Сеанс libmpv неожиданно завершён." }
         case .seek:
             seekState.markSeeking()
         case .playbackRestart:
@@ -197,8 +198,27 @@ final class VidraneMPVSession: ObservableObject {
                 now: ProcessInfo.processInfo.systemUptime) else { return }
         reachedEnd = false
         seekError = nil
-        core.seek(to: pending.target)
+        let result = core.command(["seek", String(pending.target), "absolute+exact"])
+        if result < 0 {
+            _ = seekState.complete(pending.id, succeeded: false)
+            initialResume = false
+            seekError = "libmpv отклонил перемотку."
+            return
+        }
         elapsed = pending.target
+    }
+
+    func retrySeek() {
+        if let target = seekState.failedTarget { seek(to: target) }
+    }
+
+    func acceptCurrentPosition() {
+        guard started, isCurrent(), fileReady,
+              let position = core.timePosition,
+              seekState.acceptCurrent(position: position, seeking: core.getPropertyBool("seeking")) else { return }
+        elapsed = position
+        if position < 5 { WatchHistory.shared.remove(url: request.url) }
+        else { savePosition() }
     }
 
     func skip(_ seconds: Double) {
@@ -564,7 +584,9 @@ struct VidraneMPVPlaybackView: View {
         .alert("Перемотка", isPresented: Binding(
             get: { session.seekError != nil }, set: { if !$0 { session.seekError = nil } }
         )) {
-            Button("OK", role: .cancel) { session.seekError = nil }
+            Button("Повторить") { session.retrySeek() }
+            Button("Остаться на текущей позиции") { session.acceptCurrentPosition() }
+            Button("Закрыть", role: .cancel) { session.seekError = nil }
         } message: { Text(session.seekError ?? "") }
         .onChange(of: session.operationState) { state in
             if state == .finished && session.isCurrent() {
