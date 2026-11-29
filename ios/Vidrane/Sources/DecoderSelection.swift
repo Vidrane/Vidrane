@@ -145,6 +145,14 @@ struct PlaybackHostView: View {
         route = updated
     }
 
+    private func restartRenderer(_ generation: UUID, preference: MPVRendererPreference,
+                                 snapshot: PlaybackHandoff) {
+        guard request.url.isFileURL, request.remoteRelay == nil,
+              queue.isCurrent(request.id), var updated = route,
+              updated.restartRenderer(from: generation, preference: preference, snapshot: snapshot) else { return }
+        route = updated
+    }
+
     var body: some View {
         Group {
             if let current = route {
@@ -154,6 +162,10 @@ struct PlaybackHostView: View {
                         VidraneMPVPlaybackView(
                             request: request, handoff: current.handoff, queue: queue,
                             isCurrent: { isCurrent(current.generation) },
+                            rendererOverride: current.rendererOverride,
+                            onRendererChange: request.url.isFileURL && request.remoteRelay == nil ? { preference, snapshot in
+                                restartRenderer(current.generation, preference: preference, snapshot: snapshot)
+                            } : nil,
                             onUseNative: compatible.contains(.native) ? { snapshot, automatic in
                                 change(current.generation, to: .native, snapshot: snapshot, automatic: automatic)
                             } : nil

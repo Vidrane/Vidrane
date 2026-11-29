@@ -13,6 +13,14 @@ struct PlaybackRouteSmoke {
         precondition(!route.change(from: next, to: .native, snapshot: handoff, automatic: true))
         precondition(route.change(from: next, to: .native, snapshot: handoff, automatic: false))
         precondition(route.automaticFallbackUsed)
+        let nativeGeneration = route.generation
+        precondition(!route.restartRenderer(from: nativeGeneration, preference: .metal, snapshot: handoff))
+        precondition(route.change(from: nativeGeneration, to: .libmpv, snapshot: handoff, automatic: false))
+        let rendererGeneration = route.generation
+        precondition(route.restartRenderer(from: rendererGeneration, preference: .metal, snapshot: handoff))
+        precondition(route.backend == .libmpv && route.rendererOverride == .metal && route.handoff == handoff)
+        precondition(route.automaticFallbackUsed)
+        precondition(!route.restartRenderer(from: rendererGeneration, preference: .software, snapshot: handoff))
         var restricted = PlaybackRoute(backend: .libmpv, compatible: [.libmpv])
         precondition(!restricted.change(from: restricted.generation, to: .native, snapshot: handoff, automatic: false))
         precondition(handoff.target(duration: 1) == 1)

@@ -7,6 +7,10 @@ struct MPVVideoProcessingView: View {
     @State private var replacingSlot: VideoProfileSlot?
     @State private var confirmReplace = false
 
+    private func metric(_ value: Double?, format: String) -> String {
+        value.map { String(format: format, $0) } ?? "Не сообщается"
+    }
+
     private func refreshProfiles() {
         profiles = Dictionary(uniqueKeysWithValues: VideoProfileSlot.allCases.compactMap { slot in
             VideoColorProfileStore.load(slot).map { (slot, $0) }
@@ -106,6 +110,15 @@ struct MPVVideoProcessingView: View {
                         Text("CPU-вывод ограничен размером поверхности и частотой обновлений. HDR и часть GPU-фильтров могут не поддерживаться.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
+                }
+                Section("Производительность libmpv") {
+                    LabeledContent("FPS контейнера", value: metric(session.performance.sourceFPS, format: "%.2f"))
+                    LabeledContent("Оценка FPS видеофильтров", value: metric(session.performance.estimatedFPS, format: "%.2f"))
+                    LabeledContent("Пропуски видеовыхода", value: metric(session.performance.droppedOutputFrames, format: "%.0f"))
+                    LabeledContent("Пропуски декодера", value: metric(session.performance.droppedDecoderFrames, format: "%.0f"))
+                    LabeledContent("Рассинхронизация A/V (с)", value: metric(session.performance.avSyncSeconds, format: "%+.3f"))
+                    Text("Счётчики сообщает libmpv; это не измерение FPS поверхности Metal или дисплея.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
                 VideoDiagnosticsView(diagnostics: session.diagnostics)
             }

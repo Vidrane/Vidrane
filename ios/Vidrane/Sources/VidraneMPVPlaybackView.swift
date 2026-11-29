@@ -46,7 +46,9 @@ final class VidraneMPVSession: ObservableObject {
     @Published var processingError: String?
     private var lastDiagnosticsAt = 0.0
     @Published private(set) var renderer: MPVRendererBackend?
-    let rendererPreference = MPVRendererPreference.resolve(UserDefaults.standard.string(forKey: "mpvRenderer"))
+    let rendererPreference: MPVRendererPreference
+    @Published private(set) var performance = VideoPerformanceMetrics()
+    var canRestartRenderer: Bool { tempSubtitle == nil && !initialResume && seekState.pending == nil }
     @Published private(set) var sourceSize = CGSize.zero
     @Published private(set) var elapsed: Double = 0
     @Published private(set) var duration: Double = 0
@@ -69,7 +71,9 @@ final class VidraneMPVSession: ObservableObject {
     private var tempSubtitle: URL?
     private let sink = MPVEventSink()
 
-    init(request: PlaybackRequest, handoff: PlaybackHandoff?, isCurrent: @escaping () -> Bool) {
+    init(request: PlaybackRequest, handoff: PlaybackHandoff?, rendererOverride: MPVRendererPreference?,
+         isCurrent: @escaping () -> Bool) {
+        self.rendererPreference = rendererOverride ?? MPVRendererPreference.resolve(UserDefaults.standard.string(forKey: "mpvRenderer"))
         self.request = request
         self.handoff = handoff
         self.isCurrent = isCurrent
@@ -472,6 +476,14 @@ final class VidraneMPVSession: ObservableObject {
             decoderRequested: core.getPropertyString("hwdec")
         )
         if current != diagnostics { diagnostics = current }
+        let metrics = VideoPerformanceMetrics(
+            sourceFPS: core.getPropertyDouble("container-fps"),
+            estimatedFPS: core.getPropertyDouble("estimated-vf-fps"),
+            droppedOutputFrames: core.getPropertyDouble("frame-drop-count"),
+            droppedDecoderFrames: core.getPropertyDouble("decoder-frame-drop-count"),
+            avSyncSeconds: core.getPropertyDouble("avsync")
+        )
+        if metrics != performance { performance = metrics }
     }
 
     private func updateSourceSize() {
@@ -612,7 +624,10 @@ final class VidraneMPVSession: ObservableObject {
     func snapshot() -> PlaybackHandoff {
         let saved = (UserDefaults.standard.object(forKey: "resumePlayback") as? Bool ?? true)
             ? WatchHistory.shared.checkpoint(for: request.url) : nil
-        let position = seekState.pending?.target ?? (fileReady ? elapsed : handoff?.position ?? saved?.seconds ?? 0)
+        let current = started ? core.timePosition : nil
+        let actual = current.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } ?? elapsed
+        let position = seekState.pending?.target ?? (initialResume ? initialTarget :
+            fileReady ? actual : handoff?.position ?? saved?.seconds ?? 0)
         return PlaybackHandoff(position: position,
             paused: interruption.interrupted || (initialResume ? desiredPaused : fileReady ? isPaused : handoff?.paused ?? false),
             rate: started ? PlaybackRatePolicy.requested(UserDefaults.standard.double(forKey: "playbackRate")) : handoff?.rate ?? 1,
@@ -708,6 +723,7 @@ private struct MPVRenderSurface: UIViewRepresentable {
 struct VidraneMPVPlaybackView: View {
     let request: PlaybackRequest
     let onUseNative: ((PlaybackHandoff, Bool) -> Void)?
+    let onRendererChange: ((MPVRendererPreference, PlaybackHandoff) -> Void)?
     @ObservedObject var queue: PlaybackQueueController
     @EnvironmentObject private var library: MediaLibrary
 
@@ -732,13 +748,45 @@ struct VidraneMPVPlaybackView: View {
 
     init(request: PlaybackRequest, handoff: PlaybackHandoff?,
          queue: PlaybackQueueController, isCurrent: @escaping () -> Bool,
+         rendererOverride: MPVRendererPreference? = nil,
+         onRendererChange: ((MPVRendererPreference, PlaybackHandoff) -> Void)? = nil,
          onUseNative: ((PlaybackHandoff, Bool) -> Void)?) {
         self.request = request
         self.queue = queue
         self.onUseNative = onUseNative
+        self.onRendererChange = onRendererChange
         _session = StateObject(wrappedValue: VidraneMPVSession(
-            request: request, handoff: handoff, isCurrent: isCurrent
+            request: request, handoff: handoff, rendererOverride: rendererOverride, isCurrent: isCurrent
         ))
+    }
+
+    private func restartRenderer(_ mode: MPVRendererPreference) {
+        guard session.isCurrent(), session.canRestartRenderer,
+              let onRendererChange else { return }
+        session.endBoost()
+        let snapshot = session.snapshot()
+        session.savePosition()
+        showVideoProcessing = false
+        onRendererChange(mode, snapshot)
+    }
+
+    @ViewBuilder private var rendererMenu: some View {
+        if onRendererChange != nil {
+            Menu {
+                ForEach(MPVRendererPreference.allCases) { mode in
+                    Button {
+                        restartRenderer(mode)
+                    } label: {
+                        if mode == session.rendererPreference { Label(mode.title, systemImage: "checkmark") }
+                        else { Text(mode.title) }
+                    }
+                }
+            } label: {
+                Image(systemName: "display")
+            }
+            .disabled(!session.canRestartRenderer)
+            .accessibilityLabel("Переключить рендерер текущего файла")
+        }
     }
 
     var body: some View {
@@ -749,6 +797,7 @@ struct VidraneMPVPlaybackView: View {
                 Spacer()
                 PlaybackQueueControls(queue: queue, requestID: request.id, beforeMove: session.savePosition)
                 PlaybackSessionMenu(queue: queue)
+                rendererMenu
                 if let onUseNative {
                     Button("Apple / AVFoundation") { onUseNative(session.snapshot(), false) }
                         .font(.caption)
@@ -806,6 +855,7 @@ struct VidraneMPVPlaybackView: View {
                         Image(systemName: "exclamationmark.triangle")
                         Text("Ошибка libmpv").font(.headline)
                         Text(error).font(.caption).multilineTextAlignment(.center)
+                        rendererMenu
                         if let onUseNative {
                             Button("Попробовать AVFoundation") { onUseNative(session.snapshot(), false) }
                                 .buttonStyle(.borderedProminent)

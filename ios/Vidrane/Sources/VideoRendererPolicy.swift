@@ -40,3 +40,24 @@ enum MPVRendererBackend: String, Equatable {
         self != .openGL || preference == "software" ? "no" : "videotoolbox"
     }
 }
+
+struct VideoPerformanceMetrics: Equatable {
+    let sourceFPS: Double?
+    let estimatedFPS: Double?
+    let droppedOutputFrames: Double?
+    let droppedDecoderFrames: Double?
+    let avSyncSeconds: Double?
+
+    init(sourceFPS: Double? = nil, estimatedFPS: Double? = nil,
+         droppedOutputFrames: Double? = nil, droppedDecoderFrames: Double? = nil,
+         avSyncSeconds: Double? = nil) {
+        func nonnegative(_ value: Double?) -> Double? {
+            value.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        }
+        self.sourceFPS = nonnegative(sourceFPS)
+        self.estimatedFPS = nonnegative(estimatedFPS)
+        self.droppedOutputFrames = nonnegative(droppedOutputFrames)
+        self.droppedDecoderFrames = nonnegative(droppedDecoderFrames)
+        self.avSyncSeconds = avSyncSeconds.flatMap { $0.isFinite ? $0 : nil }
+    }
+}

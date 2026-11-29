@@ -15,6 +15,11 @@ struct VideoRendererSmoke {
         precondition(MPVRendererBackend.openGL.hardwareOption(preference: nil) == "videotoolbox")
         precondition(MPVRendererBackend.openGL.hardwareOption(preference: "software") == "no")
         precondition(MPVRendererBackend.software.hardwareOption(preference: "videotoolbox") == "no")
-        print("Renderer selection, bounded fallback and hardware compatibility passed")
+        let metrics = VideoPerformanceMetrics(sourceFPS: 23.976, estimatedFPS: .nan,
+            droppedOutputFrames: 4, droppedDecoderFrames: -1, avSyncSeconds: -0.02)
+        precondition(metrics.sourceFPS == 23.976 && metrics.estimatedFPS == nil)
+        precondition(metrics.droppedOutputFrames == 4 && metrics.droppedDecoderFrames == nil)
+        precondition(metrics.avSyncSeconds == -0.02)
+        print("Renderer selection, bounded fallback, hardware compatibility and diagnostics passed")
     }
 }

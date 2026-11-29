@@ -31,6 +31,7 @@ struct PlaybackRoute: Equatable {
     private(set) var backend: PlaybackBackend
     private(set) var handoff: PlaybackHandoff?
     private(set) var automaticFallbackUsed = false
+    private(set) var rendererOverride: MPVRendererPreference?
     let compatible: Set<PlaybackBackend>
 
     init(backend: PlaybackBackend, compatible: Set<PlaybackBackend>,
@@ -39,6 +40,15 @@ struct PlaybackRoute: Equatable {
         self.backend = backend
         self.compatible = compatible
         self.handoff = handoff
+    }
+
+    mutating func restartRenderer(from generation: UUID, preference: MPVRendererPreference,
+                                  snapshot: PlaybackHandoff) -> Bool {
+        guard self.generation == generation, backend == .libmpv else { return false }
+        rendererOverride = preference
+        handoff = snapshot
+        self.generation = UUID()
+        return true
     }
 
     mutating func change(from generation: UUID, to target: PlaybackBackend,
