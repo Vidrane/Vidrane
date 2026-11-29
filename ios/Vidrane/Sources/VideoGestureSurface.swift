@@ -11,6 +11,7 @@ struct VideoGestureSurface: ViewModifier {
     let scaling: VideoScaling
     let orientation: VideoOrientation
     let sourceSize: CGSize
+    @Binding var viewport: VideoViewportState
     @Environment(\.displayScale) private var displayScale
     let volume: () -> Double
     let setVolume: (Double) -> Void
@@ -32,9 +33,20 @@ struct VideoGestureSurface: ViewModifier {
     @AppStorage("gestureSeek") private var allowsSeek = true
     @AppStorage("gestureZoom") private var allowsZoom = true
     @GestureState private var pinching = false
-    @State private var zoom = 1.0
+    private var zoom: Double {
+        get { viewport.zoom }
+        nonmutating set { viewport.zoom = VideoViewportPolicy.zoom(newValue) }
+    }
+    private var pan: CGSize {
+        get { CGSize(width: viewport.x, height: viewport.y) }
+        nonmutating set {
+            var next = viewport
+            next.x = Double(newValue.width)
+            next.y = Double(newValue.height)
+            viewport = next
+        }
+    }
     @State private var pinchStart: Double?
-    @State private var pan = CGSize.zero
     @State private var panStart: CGSize?
     @AppStorage("gestureBrightness") private var allowsBrightness = true
     @AppStorage("gestureVolume") private var allowsVolume = true
@@ -217,6 +229,7 @@ struct VideoGestureSurface: ViewModifier {
                 .onChange(of: pinching) { value in
                     if !value { pinchStart = nil }
                 }
+                .onAppear { clampPan(to: geometry.size) }
                 .onChange(of: geometry.size) { size in clampPan(to: size) }
                 .onChange(of: orientation) { _ in resetViewport() }
                 .onChange(of: scaling) { _ in resetViewport() }
@@ -225,7 +238,10 @@ struct VideoGestureSurface: ViewModifier {
                     if value { releaseBoost(); interaction = nil; panStart = nil; pinchStart = nil; message = nil }
                 }
                 .onChange(of: active) { value in
-                    if !value { releaseBoost(); interaction = nil; message = nil; resetViewport() }
+                    if !value {
+                        releaseBoost(); interaction = nil; message = nil
+                        pinchStart = nil; panStart = nil
+                    }
                 }
         }
     }
@@ -235,15 +251,13 @@ struct VideoGestureSurface: ViewModifier {
     }
 
     private func clampPan(to size: CGSize) {
-        pan = CGSize(width: VideoViewportPolicy.offset(Double(pan.width),
-                        dimension: Double(size.width), zoom: zoom),
-                     height: VideoViewportPolicy.offset(Double(pan.height),
-                        dimension: Double(size.height), zoom: zoom))
+        var next = viewport
+        next.clamp(width: Double(size.width), height: Double(size.height))
+        if next != viewport { viewport = next }
     }
 
     private func resetViewport() {
-        zoom = 1
-        pan = .zero
+        viewport = VideoViewportState()
         pinchStart = nil
         panStart = nil
     }

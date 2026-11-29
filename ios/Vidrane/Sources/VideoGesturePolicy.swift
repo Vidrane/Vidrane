@@ -86,3 +86,15 @@ enum VideoViewportPolicy {
         return min(bound, max(-bound, value))
     }
 }
+
+struct VideoViewportState: Equatable {
+    var zoom = 1.0
+    var x = 0.0
+    var y = 0.0
+
+    mutating func clamp(width: Double, height: Double) {
+        zoom = VideoViewportPolicy.zoom(zoom)
+        x = VideoViewportPolicy.offset(x, dimension: width, zoom: zoom)
+        y = VideoViewportPolicy.offset(y, dimension: height, zoom: zoom)
+    }
+}

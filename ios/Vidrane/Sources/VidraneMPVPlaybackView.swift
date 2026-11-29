@@ -922,6 +922,9 @@ struct VidraneMPVPlaybackView: View {
                         scaling: VideoScaling(rawValue: scaling) ?? .fit,
                         orientation: queue.videoOrientation,
                         sourceSize: session.sourceSize,
+                        viewport: Binding(get: { queue.viewport }, set: { value in
+                            if session.isCurrent() { queue.viewport = value }
+                        }),
                         volume: session.gestureVolume,
                         setVolume: session.setGestureVolume,
                         seek: { session.seek(to: $0) },

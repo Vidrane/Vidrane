@@ -51,6 +51,14 @@ struct VideoGestureSmoke {
         precondition(VideoGesturePolicy.doubleTap(startX: 300, width: 400, left: .playPause,
             right: .forward, allowsSeek: false) == .disabled)
         precondition(VideoGesturePolicy.position(100, dx: 400, width: 400, duration: 1000, spanSeconds: 30) == 130)
-        print("Gesture bindings, sensitivity, zoom, pan, aspect ratios and orientation geometry passed")
+        var viewport = VideoViewportState(zoom: 3, x: 600, y: -300)
+        viewport.clamp(width: 400, height: 200)
+        precondition(viewport == VideoViewportState(zoom: 3, x: 400, y: -200))
+        viewport.clamp(width: 200, height: 400)
+        precondition(viewport == VideoViewportState(zoom: 3, x: 200, y: -200))
+        viewport.zoom = .nan
+        viewport.clamp(width: 200, height: 400)
+        precondition(viewport == VideoViewportState())
+        print("Gesture bindings, sensitivity, persistent viewport, aspect ratios and orientation geometry passed")
     }
 }

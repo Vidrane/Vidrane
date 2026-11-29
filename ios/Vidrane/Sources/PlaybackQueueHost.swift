@@ -11,6 +11,7 @@ final class PlaybackQueueController: ObservableObject {
     @Published var errorMessage: String?
     @Published private(set) var skippedCount = 0
     @Published var videoOrientation = VideoOrientation()
+    @Published var viewport = VideoViewportState()
     @Published var segment = PlaybackSegment()
     @Published var sleepTimer = PlaybackSleepTimer()
     @Published var screenOrientation: PlayerScreenOrientation = .automatic
@@ -53,6 +54,7 @@ final class PlaybackQueueController: ObservableObject {
                 skippedCount += skipped
                 order = updated
                 videoOrientation = VideoOrientation()
+                viewport = VideoViewportState()
                 segment.clear()
                 current.remoteRelay?.stop()
                 current = next

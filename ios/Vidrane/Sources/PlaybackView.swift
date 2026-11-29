@@ -324,6 +324,9 @@ struct PlaybackView: View {
                 scaling: VideoScaling(rawValue: videoScaling) ?? .fit,
                 orientation: queue.videoOrientation,
                 sourceSize: player.currentItem?.presentationSize ?? .zero,
+                viewport: Binding(get: { queue.viewport }, set: { value in
+                    if isCurrent() { queue.viewport = value }
+                }),
                 volume: { Double(player.volume) },
                 setVolume: { player.volume = Float($0) },
                 seek: { seek(to: $0) },
