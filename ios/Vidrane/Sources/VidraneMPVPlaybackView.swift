@@ -40,6 +40,8 @@ final class VidraneMPVSession: ObservableObject {
 
     @Published private(set) var adjustments: [VideoAdjustment: Double] = [:]
     @Published private(set) var deinterlace: Bool?
+    @Published private(set) var toneMapping: String?
+    @Published private(set) var targetPrimaries: String?
     @Published private(set) var diagnostics = VideoDiagnostics()
     @Published var processingError: String?
     private var lastDiagnosticsAt = 0.0
@@ -378,6 +380,8 @@ final class VidraneMPVSession: ObservableObject {
         }
         adjustments = available
         deinterlace = core.getPropertyBool("deinterlace")
+        toneMapping = core.getPropertyString("tone-mapping")
+        targetPrimaries = core.getPropertyString("target-prim")
         refreshDiagnostics()
     }
 
@@ -397,9 +401,40 @@ final class VidraneMPVSession: ObservableObject {
     }
 
     func resetAdjustments() {
-        for adjustment in VideoAdjustment.allCases where adjustments[adjustment] != nil {
-            setAdjustment(adjustment, value: 0)
+        applyColorProfile(VideoColorProfile(adjustments:
+            Dictionary(uniqueKeysWithValues: VideoAdjustment.allCases.map { ($0, 0.0) })))
+    }
+
+    func applyColorProfile(_ profile: VideoColorProfile) {
+        guard started, isCurrent(), fileReady else { return }
+        var rejected: [String] = []
+        let values = profile.adjustments
+        for adjustment in VideoAdjustment.allCases {
+            guard let value = values[adjustment] else { continue }
+            if adjustments[adjustment] == nil {
+                rejected.append(adjustment.title)
+                continue
+            }
+            setAdjustment(adjustment, value: value)
+            if adjustments[adjustment] == nil { rejected.append(adjustment.title) }
         }
+        processingError = rejected.isEmpty ? nil : "Не применены: " + rejected.joined(separator: ", ")
+    }
+
+    func setToneMapping(_ mode: VideoToneMapping) {
+        guard started, isCurrent(), fileReady, toneMapping != nil else { return }
+        let status = core.setPropertyString("tone-mapping", mode.rawValue)
+        toneMapping = core.getPropertyString("tone-mapping")
+        processingError = status >= 0 && toneMapping == mode.rawValue
+            ? nil : "Движок отклонил алгоритм tone mapping."
+    }
+
+    func setTargetPrimaries(_ mode: VideoTargetPrimaries) {
+        guard started, isCurrent(), fileReady, targetPrimaries != nil else { return }
+        let status = core.setPropertyString("target-prim", mode.rawValue)
+        targetPrimaries = core.getPropertyString("target-prim")
+        processingError = status >= 0 && targetPrimaries == mode.rawValue
+            ? nil : "Движок отклонил целевое цветовое пространство."
     }
 
     func setDeinterlace(_ value: Bool) {

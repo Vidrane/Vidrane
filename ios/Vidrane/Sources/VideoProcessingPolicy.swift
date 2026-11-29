@@ -45,3 +45,63 @@ struct VideoDiagnostics: Equatable {
     var decoderRequested: String?
     var signal: VideoSignal { .classify(transfer: transfer) }
 }
+
+enum VideoProfileSlot: String, CaseIterable, Identifiable {
+    case a, b, c
+    var id: String { rawValue }
+    var title: String { "Профиль " + rawValue.uppercased() }
+}
+
+struct VideoColorProfile: Codable, Equatable {
+    private let values: [String: Double]
+
+    init(adjustments: [VideoAdjustment: Double]) {
+        values = Dictionary(uniqueKeysWithValues: adjustments.compactMap { key, value in
+            value.isFinite ? (key.rawValue, VideoAdjustment.bounded(value)) : nil
+        })
+    }
+
+    var adjustments: [VideoAdjustment: Double] {
+        Dictionary(uniqueKeysWithValues: values.compactMap { key, value in
+            guard let adjustment = VideoAdjustment(rawValue: key), value.isFinite else { return nil }
+            return (adjustment, VideoAdjustment.bounded(value))
+        })
+    }
+}
+
+enum VideoColorProfileStore {
+    private static let prefix = "videoColorProfile.v1."
+
+    static func load(_ slot: VideoProfileSlot, defaults: UserDefaults = .standard) -> VideoColorProfile? {
+        guard let data = defaults.data(forKey: prefix + slot.rawValue),
+              data.count <= 4096,
+              let profile = try? JSONDecoder().decode(VideoColorProfile.self, from: data),
+              !profile.adjustments.isEmpty else { return nil }
+        return profile
+    }
+
+    @discardableResult
+    static func save(_ profile: VideoColorProfile, to slot: VideoProfileSlot,
+                     defaults: UserDefaults = .standard) -> Bool {
+        guard !profile.adjustments.isEmpty,
+              let data = try? JSONEncoder().encode(profile), data.count <= 4096 else { return false }
+        defaults.set(data, forKey: prefix + slot.rawValue)
+        return true
+    }
+
+    static func remove(_ slot: VideoProfileSlot, defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: prefix + slot.rawValue)
+    }
+}
+
+enum VideoToneMapping: String, CaseIterable, Identifiable {
+    case auto, clip, mobius, reinhard, hable, bt2390 = "bt.2390"
+    var id: String { rawValue }
+    var title: String { self == .auto ? "Автоматически" : rawValue }
+}
+
+enum VideoTargetPrimaries: String, CaseIterable, Identifiable {
+    case auto, bt709 = "bt.709", bt2020 = "bt.2020", bt601625 = "bt.601-625", bt601525 = "bt.601-525"
+    var id: String { rawValue }
+    var title: String { self == .auto ? "Автоматически" : rawValue }
+}

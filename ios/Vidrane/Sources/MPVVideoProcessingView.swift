@@ -3,6 +3,21 @@ import SwiftUI
 struct MPVVideoProcessingView: View {
     @ObservedObject var session: VidraneMPVSession
     @Environment(\.dismiss) private var dismiss
+    @State private var profiles: [VideoProfileSlot: VideoColorProfile] = [:]
+    @State private var replacingSlot: VideoProfileSlot?
+    @State private var confirmReplace = false
+
+    private func refreshProfiles() {
+        profiles = Dictionary(uniqueKeysWithValues: VideoProfileSlot.allCases.compactMap { slot in
+            VideoColorProfileStore.load(slot).map { (slot, $0) }
+        })
+    }
+
+    private func save(_ slot: VideoProfileSlot) {
+        if VideoColorProfileStore.save(VideoColorProfile(adjustments: session.adjustments), to: slot) {
+            refreshProfiles()
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -23,6 +38,51 @@ struct MPVVideoProcessingView: View {
                     }
                     Button("Сбросить цветокоррекцию") { session.resetAdjustments() }
                         .disabled(session.adjustments.isEmpty)
+                }
+                Section("Сохранённые цветовые профили") {
+                    ForEach(VideoProfileSlot.allCases) { slot in
+                        Menu {
+                            Button("Применить") {
+                                if let profile = profiles[slot] { session.applyColorProfile(profile) }
+                            }.disabled(profiles[slot] == nil)
+                            Button("Сохранить текущие параметры") {
+                                if profiles[slot] != nil {
+                                    replacingSlot = slot
+                                    confirmReplace = true
+                                } else { save(slot) }
+                            }.disabled(session.adjustments.isEmpty)
+                            Button("Удалить профиль", role: .destructive) {
+                                VideoColorProfileStore.remove(slot)
+                                refreshProfiles()
+                            }.disabled(profiles[slot] == nil)
+                        } label: {
+                            LabeledContent(slot.title, value: profiles[slot] == nil ? "Пусто" : "Сохранён")
+                        }
+                    }
+                    Text("Профили сохраняются на устройстве. Применяются вручную к текущему файлу.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Section("Цветовой вывод и HDR") {
+                    if let current = session.toneMapping {
+                        Picker("Tone mapping", selection: Binding(
+                            get: { session.toneMapping ?? current },
+                            set: { if let mode = VideoToneMapping(rawValue: $0) { session.setToneMapping(mode) } }
+                        )) {
+                            if VideoToneMapping(rawValue: current) == nil { Text(current).tag(current) }
+                            ForEach(VideoToneMapping.allCases) { mode in Text(mode.title).tag(mode.rawValue) }
+                        }
+                    } else { LabeledContent("Tone mapping", value: "Недоступно") }
+                    if let current = session.targetPrimaries {
+                        Picker("Целевые primaries", selection: Binding(
+                            get: { session.targetPrimaries ?? current },
+                            set: { if let mode = VideoTargetPrimaries(rawValue: $0) { session.setTargetPrimaries(mode) } }
+                        )) {
+                            if VideoTargetPrimaries(rawValue: current) == nil { Text(current).tag(current) }
+                            ForEach(VideoTargetPrimaries.allCases) { mode in Text(mode.title).tag(mode.rawValue) }
+                        }
+                    } else { LabeledContent("Целевые primaries", value: "Недоступно") }
+                    Text("Это параметры преобразования вывода, а не исправление исходных тегов. Принятие параметра не подтверждает HDR на экране. При сомнениях оставьте автоматический режим.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("Постобработка") {
                     if let enabled = session.deinterlace {
@@ -45,6 +105,13 @@ struct MPVVideoProcessingView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
         }
-        .onAppear { session.refreshVideoProcessing() }
+        .onAppear { session.refreshVideoProcessing(); refreshProfiles() }
+        .alert("Перезаписать профиль?", isPresented: $confirmReplace) {
+            Button("Перезаписать", role: .destructive) {
+                if let replacingSlot { save(replacingSlot) }
+                replacingSlot = nil
+            }
+            Button("Отмена", role: .cancel) { replacingSlot = nil }
+        }
     }
 }
