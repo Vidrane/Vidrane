@@ -79,6 +79,12 @@ jobs:
           PY
           swiftc ios/Vidrane/Sources/PlaybackSeek.swift tests/NativePlaybackIntegration.swift -o /tmp/vidrane-native-playback
           /tmp/vidrane-native-playback "$RUNNER_TEMP/native-fixtures/playback.wav"
+      - name: Local seek frame generation integration
+        if: matrix.profile == 'Personal'
+        timeout-minutes: 3
+        run: |
+          swiftc ios/Vidrane/Sources/LocalSeekFrameGenerator.swift tests/LocalSeekFrameIntegration.swift -o /tmp/vidrane-frame-integration
+          /tmp/vidrane-frame-integration "$RUNNER_TEMP/native-fixtures/seek-preview.mp4"
       - name: Swift remote transfer and loopback integration
         if: matrix.profile == 'Personal'
         run: |

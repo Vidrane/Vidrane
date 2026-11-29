@@ -38,11 +38,7 @@ final class SeekPreview: ObservableObject {
                 try await Task.sleep(nanoseconds: SeekPreviewPolicy.debounceNanoseconds)
                 try Task.checkCancellation()
                 guard let self, self.requestID == token else { return }
-                let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
-                generator.appliesPreferredTrackTransform = true
-                generator.maximumSize = CGSize(width: 256, height: 144)
-                generator.requestedTimeToleranceBefore = CMTime(seconds: 0.5, preferredTimescale: 600)
-                generator.requestedTimeToleranceAfter = CMTime(seconds: 0.5, preferredTimescale: 600)
+                guard let generator = LocalSeekFrameGenerator.make(url: url) else { return }
                 self.generator = generator
                 let result = try await generator.image(at: CMTime(seconds: Double(key), preferredTimescale: 600))
                 guard !Task.isCancelled, self.requestID == token else { return }
