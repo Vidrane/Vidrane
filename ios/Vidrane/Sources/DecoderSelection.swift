@@ -146,10 +146,10 @@ struct PlaybackHostView: View {
     }
 
     private func restartRenderer(_ generation: UUID, preference: MPVRendererPreference,
-                                 snapshot: PlaybackHandoff) {
+                                 snapshot: PlaybackHandoff, state: MPVRendererState) {
         guard request.url.isFileURL, request.remoteRelay == nil,
               queue.isCurrent(request.id), var updated = route,
-              updated.restartRenderer(from: generation, preference: preference, snapshot: snapshot) else { return }
+              updated.restartRenderer(from: generation, preference: preference, snapshot: snapshot, state: state) else { return }
         route = updated
     }
 
@@ -163,8 +163,9 @@ struct PlaybackHostView: View {
                             request: request, handoff: current.handoff, queue: queue,
                             isCurrent: { isCurrent(current.generation) },
                             rendererOverride: current.rendererOverride,
-                            onRendererChange: request.url.isFileURL && request.remoteRelay == nil ? { preference, snapshot in
-                                restartRenderer(current.generation, preference: preference, snapshot: snapshot)
+                            rendererState: current.rendererState,
+                            onRendererChange: request.url.isFileURL && request.remoteRelay == nil ? { preference, snapshot, state in
+                                restartRenderer(current.generation, preference: preference, snapshot: snapshot, state: state)
                             } : nil,
                             onUseNative: compatible.contains(.native) ? { snapshot, automatic in
                                 change(current.generation, to: .native, snapshot: snapshot, automatic: automatic)

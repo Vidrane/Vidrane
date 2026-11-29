@@ -28,7 +28,7 @@ jobs:
           /tmp/vidrane-state-smoke
           swiftc ios/Vidrane/Sources/PlaybackRatePolicy.swift tests/PlaybackRateSmoke.swift -o /tmp/vidrane-rate-smoke
           /tmp/vidrane-rate-smoke
-          swiftc ios/Vidrane/Sources/PlaybackRatePolicy.swift ios/Vidrane/Sources/PlaybackTrack.swift ios/Vidrane/Sources/VideoRendererPolicy.swift ios/Vidrane/Sources/PlaybackRoute.swift tests/PlaybackRouteSmoke.swift -o /tmp/vidrane-route-smoke
+          swiftc ios/Vidrane/Sources/PlaybackRatePolicy.swift ios/Vidrane/Sources/PlaybackTrack.swift ios/Vidrane/Sources/VideoRendererPolicy.swift ios/Vidrane/Sources/VideoProcessingPolicy.swift ios/Vidrane/Sources/MPVRendererState.swift ios/Vidrane/Sources/PlaybackRoute.swift tests/PlaybackRouteSmoke.swift -o /tmp/vidrane-route-smoke
           /tmp/vidrane-route-smoke
           swiftc ios/Vidrane/Sources/PlaybackSeek.swift tests/PlaybackSeekSmoke.swift -o /tmp/vidrane-seek-smoke
           /tmp/vidrane-seek-smoke
@@ -50,6 +50,8 @@ jobs:
           /tmp/vidrane-preview-smoke
           swiftc ios/Vidrane/Sources/VideoProcessingPolicy.swift tests/VideoProcessingSmoke.swift -o /tmp/vidrane-processing-smoke
           /tmp/vidrane-processing-smoke
+          swiftc ios/Vidrane/Sources/VideoProcessingPolicy.swift ios/Vidrane/Sources/MPVRendererState.swift tests/RendererStateSmoke.swift -o /tmp/vidrane-renderer-state-smoke
+          /tmp/vidrane-renderer-state-smoke
           swiftc ios/Vidrane/Sources/VideoRendererPolicy.swift tests/VideoRendererSmoke.swift -o /tmp/vidrane-renderer-smoke
           /tmp/vidrane-renderer-smoke
           swiftc ios/mpv/overlays/MPVPixelFrame.swift tests/PixelFrameSmoke.swift -o /tmp/vidrane-pixel-frame-smoke

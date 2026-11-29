@@ -48,7 +48,12 @@ final class VidraneMPVSession: ObservableObject {
     @Published private(set) var renderer: MPVRendererBackend?
     let rendererPreference: MPVRendererPreference
     @Published private(set) var performance = VideoPerformanceMetrics()
-    var canRestartRenderer: Bool { tempSubtitle == nil && !initialResume && seekState.pending == nil }
+    var canRestartRenderer: Bool {
+        !initialResume && seekState.pending == nil && (fileReady || errorMessage != nil)
+    }
+    private let initialRendererState: MPVRendererState?
+    private var importedSubtitles: [(lease: ImportedSubtitleLease, id: Int64)] = []
+    private var detachRenderer: (() -> Void)?
     @Published private(set) var sourceSize = CGSize.zero
     @Published private(set) var elapsed: Double = 0
     @Published private(set) var duration: Double = 0
@@ -68,11 +73,11 @@ final class VidraneMPVSession: ObservableObject {
             failed: errorMessage != nil, ended: reachedEnd)
     }
     private var lastSaved = Date.distantPast
-    private var tempSubtitle: URL?
     private let sink = MPVEventSink()
 
     init(request: PlaybackRequest, handoff: PlaybackHandoff?, rendererOverride: MPVRendererPreference?,
-         isCurrent: @escaping () -> Bool) {
+         rendererState: MPVRendererState?, isCurrent: @escaping () -> Bool) {
+        initialRendererState = rendererState
         self.rendererPreference = rendererOverride ?? MPVRendererPreference.resolve(UserDefaults.standard.string(forKey: "mpvRenderer"))
         self.request = request
         self.handoff = handoff
@@ -136,7 +141,9 @@ final class VidraneMPVSession: ObservableObject {
         initialTarget = handoff?.position ?? saved?.seconds ?? 0
         initialResume = initialTarget > 0
         desiredPaused = (handoff?.paused ?? false) || sleepPaused
-        if initialResume || desiredPaused { core.pause() }
+        // Keep the new session paused until its transferred settings and
+        // selected tracks are restored, even if the old position was zero.
+        if initialResume || desiredPaused || initialRendererState != nil { core.pause() }
         if core.command(["loadfile", source, "replace"]) < 0 {
             errorMessage = "libmpv отклонил открытие медиаресурса."
         }
@@ -154,11 +161,14 @@ final class VidraneMPVSession: ObservableObject {
             refreshVideoProcessing()
             applyScaling(VideoScaling(rawValue: UserDefaults.standard.string(forKey: "videoScaling") ?? "") ?? .fit)
             restoreTrackPreferences()
+            restoreRendererState()
             applySegment()
             if initialResume {
                 seek(to: initialTarget)
             } else if desiredPaused {
                 core.pause()
+            } else if initialRendererState != nil {
+                core.play()
             }
             isBuffering = false
         case .endFile(let reason):
@@ -596,22 +606,89 @@ final class VidraneMPVSession: ObservableObject {
         tracks = core.trackList()
     }
 
+    private func loadImportedSubtitle(_ lease: ImportedSubtitleLease, select: Bool) -> Bool {
+        let before = Set(core.trackList().filter { $0.type == .sub }.map(\.id))
+        guard core.command(["sub-add", lease.url.path, select ? "select" : "auto"]) >= 0 else { return false }
+        tracks = core.trackList()
+        let added = tracks.filter { $0.type == .sub && !before.contains($0.id) }
+        guard added.count == 1, let track = added.first else { return false }
+        importedSubtitles.append((lease, track.id))
+        return true
+    }
+
     func addSubtitle(url: URL) throws {
-        guard started, isCurrent() else { return }
-        let ext = url.pathExtension.lowercased()
-        guard ["srt", "ass", "ssa", "vtt"].contains(ext) else {
-            throw LocalFileError.unsupportedSubtitle
+        guard started, isCurrent(), fileReady else { return }
+        guard importedSubtitles.count < ImportedSubtitleLease.maxFiles else {
+            subtitleError = "В этом сеансе можно импортировать до четырёх файлов субтитров."
+            return
         }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let copy = FileManager.default.temporaryDirectory
-            .appendingPathComponent("vidrane-mpv-\(UUID().uuidString).\(ext)")
-        try FileManager.default.copyItem(at: url, to: copy)
-        if let old = tempSubtitle { try? FileManager.default.removeItem(at: old) }
-        tempSubtitle = copy
+        let lease = try ImportedSubtitleLease(source: url)
+        guard loadImportedSubtitle(lease, select: true) else {
+            subtitleError = "libmpv не смог подключить файл субтитров."
+            return
+        }
         trackPreferences.subtitle = .unchanged
-        core.addSubtitleFile(copy.path)
+    }
+
+    func captureRendererState() -> MPVRendererState {
+        guard started, fileReady else { return initialRendererState ?? .init() }
+        let current = core.trackList()
+        let selected = current.first(where: { $0.type == .sub && $0.isSelected })
+        let imported = importedSubtitles.first(where: { $0.id == selected?.id })?.lease
+        return MPVRendererState(volume: core.getPropertyDouble("volume"),
+            muted: core.getPropertyBool("mute"), color: VideoColorProfile(adjustments: adjustments),
+            deinterlace: deinterlace, toneMapping: toneMapping.flatMap(VideoToneMapping.init(rawValue:)),
+            targetPrimaries: targetPrimaries.flatMap(VideoTargetPrimaries.init(rawValue:)),
+            subtitles: importedSubtitles.map(\.lease), selectedSubtitle: imported,
+            subtitlesOff: selected == nil)
+    }
+
+    private func restoreRendererState() {
+        guard let state = initialRendererState else { return }
+        var rejected: [String] = []
+        if let value = state.volume, core.setPropertyDouble("volume", value) < 0 { rejected.append("громкость") }
+        if let muted = state.muted, core.setPropertyString("mute", muted ? "yes" : "no") < 0 { rejected.append("звук") }
+        applyColorProfile(state.color)
+        if let error = processingError { rejected.append(error) }
+        if let value = state.deinterlace {
+            setDeinterlace(value)
+            if deinterlace != value { rejected.append("деинтерлейсинг") }
+        }
+        if let value = state.toneMapping {
+            setToneMapping(value)
+            if toneMapping != value.rawValue { rejected.append("tone mapping") }
+        }
+        if let value = state.targetPrimaries {
+            setTargetPrimaries(value)
+            if targetPrimaries != value.rawValue { rejected.append("цветовое пространство") }
+        }
+        for lease in state.subtitles {
+            if !loadImportedSubtitle(lease, select: false) { rejected.append("внешние субтитры") }
+        }
+        if state.subtitlesOff {
+            core.selectSubtitleTrack(nil)
+        } else if let selected = state.selectedSubtitle {
+            if let entry = importedSubtitles.first(where: { $0.lease == selected }) {
+                core.selectSubtitleTrack(entry.id)
+            } else { rejected.append("выбранные внешние субтитры") }
+        } else {
+            restoreTrackPreferences()
+        }
         tracks = core.trackList()
+        processingError = rejected.isEmpty ? nil : "Не восстановлены: " + rejected.joined(separator: ", ")
+    }
+
+    func registerRendererTeardown(_ teardown: @escaping () -> Void) {
+        detachRenderer = teardown
+    }
+
+    func detachAndFinish() {
+        let detach = detachRenderer
+        detachRenderer = nil
+        detach?()
+        finish()
     }
 
     func savePosition() {
@@ -652,10 +729,8 @@ final class VidraneMPVSession: ObservableObject {
         fileReady = false
         reachedEnd = false
         sink.receive = nil
-        if let tempSubtitle {
-            try? FileManager.default.removeItem(at: tempSubtitle)
-            self.tempSubtitle = nil
-        }
+        importedSubtitles.removeAll()
+        detachRenderer = nil
     }
 }
 
@@ -677,6 +752,7 @@ private struct MPVRenderSurface: UIViewRepresentable {
                     video.backgroundColor = .black
                     do {
                         try video.attachRenderContext()
+                        session.registerRendererTeardown { [weak video] in video?.teardown() }
                         session.load()
                         return video
                     } catch {
@@ -692,6 +768,7 @@ private struct MPVRenderSurface: UIViewRepresentable {
                             guard let session, session.isCurrent() else { return }
                             session.errorMessage = "Ошибка рендерера: \(backend.title)."
                         }
+                        session.registerRendererTeardown { [weak video] in video?.teardown() }
                         session.load()
                         return video
                     } catch {
@@ -710,20 +787,16 @@ private struct MPVRenderSurface: UIViewRepresentable {
     func updateUIView(_ view: UIView, context: Context) {}
 
     static func dismantleUIView(_ view: UIView, coordinator: VidraneMPVSession) {
-        if let video = view as? MPVGLView {
-            video.teardown()
-        } else if let video = view as? MPVSoftwareView {
-            video.teardown()
-        }
-        // mpv_render_context_free MUST precede mpv_terminate_destroy.
-        coordinator.finish()
+        // The session owns a once-only teardown callback. A manual restart
+        // already detached the old context before replacing the SwiftUI view.
+        coordinator.detachAndFinish()
     }
 }
 
 struct VidraneMPVPlaybackView: View {
     let request: PlaybackRequest
     let onUseNative: ((PlaybackHandoff, Bool) -> Void)?
-    let onRendererChange: ((MPVRendererPreference, PlaybackHandoff) -> Void)?
+    let onRendererChange: ((MPVRendererPreference, PlaybackHandoff, MPVRendererState) -> Void)?
     @ObservedObject var queue: PlaybackQueueController
     @EnvironmentObject private var library: MediaLibrary
 
@@ -749,14 +822,16 @@ struct VidraneMPVPlaybackView: View {
     init(request: PlaybackRequest, handoff: PlaybackHandoff?,
          queue: PlaybackQueueController, isCurrent: @escaping () -> Bool,
          rendererOverride: MPVRendererPreference? = nil,
-         onRendererChange: ((MPVRendererPreference, PlaybackHandoff) -> Void)? = nil,
+         rendererState: MPVRendererState? = nil,
+         onRendererChange: ((MPVRendererPreference, PlaybackHandoff, MPVRendererState) -> Void)? = nil,
          onUseNative: ((PlaybackHandoff, Bool) -> Void)?) {
         self.request = request
         self.queue = queue
         self.onUseNative = onUseNative
         self.onRendererChange = onRendererChange
         _session = StateObject(wrappedValue: VidraneMPVSession(
-            request: request, handoff: handoff, rendererOverride: rendererOverride, isCurrent: isCurrent
+            request: request, handoff: handoff, rendererOverride: rendererOverride,
+            rendererState: rendererState, isCurrent: isCurrent
         ))
     }
 
@@ -765,9 +840,11 @@ struct VidraneMPVPlaybackView: View {
               let onRendererChange else { return }
         session.endBoost()
         let snapshot = session.snapshot()
+        let state = session.captureRendererState()
         session.savePosition()
         showVideoProcessing = false
-        onRendererChange(mode, snapshot)
+        session.detachAndFinish()
+        onRendererChange(mode, snapshot, state)
     }
 
     @ViewBuilder private var rendererMenu: some View {

@@ -17,7 +17,9 @@ struct PlaybackRouteSmoke {
         precondition(!route.restartRenderer(from: nativeGeneration, preference: .metal, snapshot: handoff))
         precondition(route.change(from: nativeGeneration, to: .libmpv, snapshot: handoff, automatic: false))
         let rendererGeneration = route.generation
-        precondition(route.restartRenderer(from: rendererGeneration, preference: .metal, snapshot: handoff))
+        let state = MPVRendererState(volume: 76, muted: true)
+        precondition(route.restartRenderer(from: rendererGeneration, preference: .metal, snapshot: handoff, state: state))
+        precondition(route.rendererState == state)
         precondition(route.backend == .libmpv && route.rendererOverride == .metal && route.handoff == handoff)
         precondition(route.automaticFallbackUsed)
         precondition(!route.restartRenderer(from: rendererGeneration, preference: .software, snapshot: handoff))
