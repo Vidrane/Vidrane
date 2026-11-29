@@ -37,6 +37,8 @@ struct PlaybackView: View {
     @State private var elapsed = 0.0
     @State private var duration = 0.0
     @State private var scrubbing = false
+    @StateObject private var seekPreview = SeekPreview()
+    @AppStorage("seekFramePreview") private var seekFramePreview = true
     @State private var previewTime = 0.0
     @State private var playing = false
     @State private var desiredPlaying = true
@@ -339,6 +341,9 @@ struct PlaybackView: View {
 
     private var customControls: some View {
         VStack(spacing: 14) {
+            if scrubbing, let image = seekPreview.image {
+                SeekPreviewImage(image: image)
+            }
             HStack {
                 Text(formattedTime(scrubbing ? previewTime : elapsed))
                     .monospacedDigit()
@@ -354,12 +359,16 @@ struct PlaybackView: View {
                     set: {
                         previewTime = $0
                         scrubbing = true
+                        if seekFramePreview {
+                            seekPreview.request(url: request.url, position: $0, duration: duration)
+                        }
                     }
                 ),
                 in: 0...max(duration, 1),
                 onEditingChanged: { editing in
                     lastControlActivity = ProcessInfo.processInfo.systemUptime
                     if !editing {
+                        seekPreview.clear()
                         seek(to: previewTime)
                         scrubbing = false
                     }
@@ -666,6 +675,7 @@ struct PlaybackView: View {
     }
 
     private func stop() {
+        seekPreview.clear()
         if isCurrent() { saveCheckpoint() }
         trackTask?.cancel()
         trackTask = nil

@@ -6,6 +6,7 @@ struct SettingsView: View {
     @AppStorage("playbackRate") private var playbackRate = 1.0
     @AppStorage("backgroundAudio") private var backgroundAudio = true
     @AppStorage("gestureSeek") private var gestureSeek = true
+    @AppStorage("seekFramePreview") private var seekFramePreview = true
     @AppStorage("controlsAutoHideSeconds") private var autoHideSeconds = 0.0
     @AppStorage("gestureZoom") private var gestureZoom = true
     @AppStorage("gestureHoldBoost") private var gestureHoldBoost = true
@@ -116,6 +117,7 @@ struct SettingsView: View {
             }
 
             Section {
+                Toggle("Предпросмотр кадров при перемотке локального видео", isOn: $seekFramePreview)
                 Toggle("Горизонтальная перемотка и двойное касание", isOn: $gestureSeek)
                 Toggle("Масштабирование двумя пальцами", isOn: $gestureZoom)
                 Toggle("Ускорение при удержании", isOn: $gestureHoldBoost)

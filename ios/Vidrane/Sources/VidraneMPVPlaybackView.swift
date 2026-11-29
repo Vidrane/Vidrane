@@ -586,6 +586,8 @@ struct VidraneMPVPlaybackView: View {
     @AppStorage("controlsAutoHideSeconds") private var autoHideSeconds = 0.0
     @State private var pickingSubtitle = false
     @State private var scrubbing = false
+    @StateObject private var seekPreview = SeekPreview()
+    @AppStorage("seekFramePreview") private var seekFramePreview = true
     @State private var previewTime = 0.0
     @AppStorage("videoScaling") private var scaling = VideoScaling.fit.rawValue
     @AppStorage("subtitleDelay") private var subtitleDelay = 0.0
@@ -751,6 +753,7 @@ struct VidraneMPVPlaybackView: View {
             if error != nil { onUseNative?(session.snapshot(), true) }
         }
         .onDisappear {
+            seekPreview.clear()
             // The renderer is removed by SwiftUI as part of the same view
             // teardown, so don't destroy mpv while MPVGLView still exists.
             session.tick()
@@ -776,6 +779,9 @@ struct VidraneMPVPlaybackView: View {
 
     private var controls: some View {
         VStack(spacing: 12) {
+            if scrubbing, let image = seekPreview.image {
+                SeekPreviewImage(image: image)
+            }
             HStack {
                 Text(time(session.elapsed))
                 Spacer()
@@ -786,12 +792,18 @@ struct VidraneMPVPlaybackView: View {
             Slider(
                 value: Binding(
                     get: { scrubbing ? previewTime : session.elapsed },
-                    set: { previewTime = $0; scrubbing = true }
+                    set: {
+                        previewTime = $0; scrubbing = true
+                        if seekFramePreview {
+                            seekPreview.request(url: request.url, position: $0, duration: session.duration)
+                        }
+                    }
                 ),
                 in: 0...max(1, session.duration),
                 onEditingChanged: { editing in
                     lastControlActivity = ProcessInfo.processInfo.systemUptime
                     if !editing {
+                        seekPreview.clear()
                         session.seek(to: previewTime)
                         scrubbing = false
                     }
