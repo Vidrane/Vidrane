@@ -67,8 +67,53 @@ static void set_paused(mpv_handle *p, int paused) {
     check(mpv_set_property(p, "pause", MPV_FORMAT_FLAG, &paused), "pause");
 }
 
+static void subtitle_restart(const char *media, const char *subtitle) {
+    // Reopen the same resource with a fresh core, as renderer restart does.
+    // Each instance must discover the new track ID, not reuse an old ID.
+    for (int pass = 0; pass < 2; pass++) {
+        mpv_handle *p = mpv_create();
+        require(p != NULL, "subtitle test core");
+        option(p, "config", "no");
+        option(p, "vo", "null");
+        option(p, "ao", "null");
+        option(p, "hwdec", "no");
+        option(p, "pause", "yes");
+        option(p, "sub-auto", "no");
+        check(mpv_initialize(p), "subtitle initialize");
+        const char *load[] = {"loadfile", media, "replace", NULL};
+        check(mpv_command(p, load), "subtitle media load");
+        wait_event(p, MPV_EVENT_FILE_LOADED, -1);
+        wait_event(p, MPV_EVENT_PLAYBACK_RESTART, -1);
+        int64_t before = integer(p, "track-list/count");
+        const char *add[] = {"sub-add", subtitle, pass == 0 ? "select" : "auto", NULL};
+        check(mpv_command(p, add), "import subtitle");
+        require(integer(p, "track-list/count") == before + 1, "external subtitle count");
+        int64_t external = -1;
+        for (int64_t i = 0; i < before + 1; i++) {
+            char key[128];
+            snprintf(key, sizeof(key), "track-list/%lld/external-filename", (long long)i);
+            char *path = mpv_get_property_string(p, key);
+            if (path && strcmp(path, subtitle) == 0) {
+                snprintf(key, sizeof(key), "track-list/%lld/id", (long long)i);
+                external = integer(p, key);
+            }
+            mpv_free(path);
+        }
+        require(external > 0, "imported subtitle identity");
+        if (pass == 0) require(integer(p, "sid") == external, "select on import");
+        check(mpv_set_property(p, "sid", MPV_FORMAT_INT64, &external), "restore external subtitle");
+        require(integer(p, "sid") == external, "restored subtitle selection");
+        check(mpv_set_property_string(p, "sid", "no"), "disable subtitles");
+        char *sid = mpv_get_property_string(p, "sid");
+        require(sid && strcmp(sid, "no") == 0, "subtitle disabled");
+        mpv_free(sid);
+        mpv_terminate_destroy(p);
+    }
+    puts("External subtitle import, fresh-core restore and explicit disable passed");
+}
+
 int main(int argc, char **argv) {
-    require(argc == 3, "expected multitrack fixture and corrupt fixture");
+    require(argc == 4, "expected multitrack fixture, corrupt fixture and external subtitle");
     mpv_handle *p = mpv_create();
     require(p != NULL, "mpv_create");
     option(p, "config", "no");
@@ -132,5 +177,6 @@ int main(int argc, char **argv) {
     wait_event(p, MPV_EVENT_END_FILE, MPV_END_FILE_REASON_ERROR);
     mpv_terminate_destroy(p);
     puts("Real headless libmpv load, track selection, exact seek, pause, rate, EOF and corrupt-file error passed");
+    subtitle_restart(argv[1], argv[3]);
     return 0;
 }

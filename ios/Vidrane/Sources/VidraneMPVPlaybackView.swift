@@ -566,12 +566,18 @@ final class VidraneMPVSession: ObservableObject {
     }
 
     private func isEmbeddedSubtitle(id: Int64) -> Bool {
-        guard let json = core.getPropertyString("track-list"), let data = json.data(using: .utf8),
-              let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]],
-              let row = rows.first(where: {
-                  ($0["id"] as? NSNumber)?.int64Value == id && ($0["type"] as? String) == "sub"
-              }) else { return false }
-        return (row["external"] as? Bool) == false
+        // Query indexed properties directly. The string representation of
+        // the entire mpv node is not guaranteed to be JSON.
+        guard let count = core.getPropertyDouble("track-list/count"),
+              count.isFinite, count >= 0, count <= 4096 else { return false }
+        for index in 0..<Int(count) {
+            let key = "track-list/\(index)"
+            if core.getPropertyString(key + "/type") == "sub",
+               core.getPropertyDouble(key + "/id") == Double(id) {
+                return core.getPropertyBool(key + "/external") == false
+            }
+        }
+        return false
     }
 
     private func restoreTrackPreferences() {
@@ -611,7 +617,11 @@ final class VidraneMPVSession: ObservableObject {
         guard core.command(["sub-add", lease.url.path, select ? "select" : "auto"]) >= 0 else { return false }
         tracks = core.trackList()
         let added = tracks.filter { $0.type == .sub && !before.contains($0.id) }
-        guard added.count == 1, let track = added.first else { return false }
+        guard added.count == 1, let track = added.first else {
+            for track in added { _ = core.command(["sub-remove", String(track.id)]) }
+            tracks = core.trackList()
+            return false
+        }
         importedSubtitles.append((lease, track.id))
         return true
     }

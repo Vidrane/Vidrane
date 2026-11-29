@@ -37,7 +37,7 @@ jobs:
           pkg-config --modversion mpv
           cc -std=c11 -Wall -Wextra -Werror tests/mpv_playback_smoke.c \
             $(pkg-config --cflags --libs mpv) -lm -o /tmp/vidrane-mpv-smoke
-          /tmp/vidrane-mpv-smoke target/media-fixtures/multitrack.mkv target/media-fixtures/corrupt.mkv
+          /tmp/vidrane-mpv-smoke target/media-fixtures/multitrack.mkv target/media-fixtures/corrupt.mkv "$PWD/target/media-fixtures/sample.srt"
       - name: Test actual software-rendered video pixels
         timeout-minutes: 3
         run: |
