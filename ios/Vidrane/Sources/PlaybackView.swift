@@ -330,6 +330,7 @@ struct PlaybackView: View {
                 toggleControls: {
                     withAnimation(.easeInOut(duration: 0.18)) { showingControls.toggle() }
                 },
+                togglePlayback: togglePlaying,
                 beginBoost: beginBoost,
                 endBoost: endBoost
             ))

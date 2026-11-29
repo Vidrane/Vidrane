@@ -6,6 +6,11 @@ struct SettingsView: View {
     @AppStorage("playbackRate") private var playbackRate = 1.0
     @AppStorage("backgroundAudio") private var backgroundAudio = true
     @AppStorage("gestureSeek") private var gestureSeek = true
+    @AppStorage("gestureVerticalLeft") private var verticalLeft = VerticalGestureBinding.brightness.rawValue
+    @AppStorage("gestureVerticalRight") private var verticalRight = VerticalGestureBinding.volume.rawValue
+    @AppStorage("gestureDoubleLeft") private var doubleLeft = DoubleTapBinding.backward.rawValue
+    @AppStorage("gestureDoubleRight") private var doubleRight = DoubleTapBinding.forward.rawValue
+    @AppStorage("gestureSeekSpan") private var seekSpan = 120.0
     @AppStorage("seekFramePreview") private var seekFramePreview = true
     @AppStorage("controlsAutoHideSeconds") private var autoHideSeconds = 0.0
     @AppStorage("gestureZoom") private var gestureZoom = true
@@ -123,7 +128,23 @@ struct SettingsView: View {
 
             Section {
                 Toggle("Предпросмотр кадров при перемотке локального видео", isOn: $seekFramePreview)
-                Toggle("Горизонтальная перемотка и двойное касание", isOn: $gestureSeek)
+                Toggle("Разрешить жесты перемотки", isOn: $gestureSeek)
+                Picker("Дистанция перемотки за ширину экрана", selection: $seekSpan) {
+                    ForEach([15.0, 30.0, 60.0, 120.0, 300.0, 600.0], id: \.self) { seconds in
+                        Text("\(Int(seconds)) с").tag(seconds)
+                    }
+                }
+                .disabled(!gestureSeek)
+                Picker("Двойное касание слева", selection: $doubleLeft) {
+                    ForEach(DoubleTapBinding.allCases) { action in
+                        Text(action.title).tag(action.rawValue)
+                    }
+                }
+                Picker("Двойное касание справа", selection: $doubleRight) {
+                    ForEach(DoubleTapBinding.allCases) { action in
+                        Text(action.title).tag(action.rawValue)
+                    }
+                }
                 Toggle("Масштабирование двумя пальцами", isOn: $gestureZoom)
                 Toggle("Ускорение при удержании", isOn: $gestureHoldBoost)
                 Picker("Скорость при удержании", selection: $gestureBoostRate) {
@@ -132,15 +153,25 @@ struct SettingsView: View {
                     }
                 }
                 .disabled(!gestureHoldBoost)
-                Toggle("Яркость слева", isOn: $gestureBrightness)
-                Toggle("Громкость плеера справа", isOn: $gestureVolume)
+                Toggle("Разрешить жест яркости", isOn: $gestureBrightness)
+                Toggle("Разрешить жест громкости", isOn: $gestureVolume)
+                Picker("Вертикальный жест слева", selection: $verticalLeft) {
+                    ForEach(VerticalGestureBinding.allCases) { action in
+                        Text(action.title).tag(action.rawValue)
+                    }
+                }
+                Picker("Вертикальный жест справа", selection: $verticalRight) {
+                    ForEach(VerticalGestureBinding.allCases) { action in
+                        Text(action.title).tag(action.rawValue)
+                    }
+                }
                 Picker("Шаг двойного касания", selection: $gestureDoubleTapSeconds) {
                     ForEach([5.0, 10.0, 15.0, 30.0, 60.0], id: \.self) { seconds in
                         Text("\(Int(seconds)) с").tag(seconds)
                     }
                 }
             } header: { Text("Жесты Vidrane") } footer: {
-                Text("Жесты работают в собственном интерфейсе Vidrane. Вертикальный жест справа меняет громкость медиадвижка, а не системную громкость iOS.")
+                Text("Жесты работают в собственном интерфейсе Vidrane. Громкость относится к медиадвижку, а не к системе. Для коротких файлов дистанция свайпа ограничена четвертью длительности. Одиночное касание всегда показывает или скрывает управление.")
             }
 
             Section("Внешние субтитры") {

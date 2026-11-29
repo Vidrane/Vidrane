@@ -715,6 +715,10 @@ struct VidraneMPVPlaybackView: View {
                         toggleControls: {
                             withAnimation(.easeInOut(duration: 0.18)) { showControls.toggle() }
                         },
+                        togglePlayback: {
+                            queue.acknowledgeSleep()
+                            session.togglePause()
+                        },
                         beginBoost: session.beginBoost,
                         endBoost: session.endBoost
                     ))

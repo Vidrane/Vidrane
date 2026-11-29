@@ -42,6 +42,15 @@ struct VideoGestureSmoke {
             orientation: orientation, sourceWidth: 320, sourceHeight: 180, screenScale: 2)
         precondition(original == CGSize(width: 160, height: 90))
         precondition(VideoGeometry.frame(width: .nan, height: 200, scaling: .fit, orientation: orientation) == CGSize(width: 0, height: 0))
-        print("Gesture, zoom, pan, aspect ratios and orientation geometry passed")
+        precondition(VideoGesturePolicy.action(dx: 0, dy: 40, startX: 10, width: 400,
+            allowsSeek: true, allowsBrightness: true, allowsVolume: true, left: .volume) == .volume)
+        precondition(VideoGesturePolicy.action(dx: 0, dy: 40, startX: 300, width: 400,
+            allowsSeek: true, allowsBrightness: true, allowsVolume: true, right: .disabled) == nil)
+        precondition(VideoGesturePolicy.doubleTap(startX: 10, width: 400, left: .playPause,
+            right: .forward, allowsSeek: false) == .playPause)
+        precondition(VideoGesturePolicy.doubleTap(startX: 300, width: 400, left: .playPause,
+            right: .forward, allowsSeek: false) == .disabled)
+        precondition(VideoGesturePolicy.position(100, dx: 400, width: 400, duration: 1000, spanSeconds: 30) == 130)
+        print("Gesture bindings, sensitivity, zoom, pan, aspect ratios and orientation geometry passed")
     }
 }

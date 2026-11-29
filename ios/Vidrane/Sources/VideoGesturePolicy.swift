@@ -4,17 +4,57 @@ enum VideoGestureAction: Equatable {
     case seek, brightness, volume
 }
 
+enum VerticalGestureBinding: String, CaseIterable, Identifiable {
+    case brightness, volume, disabled
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .brightness: return "Яркость экрана"
+        case .volume: return "Громкость плеера"
+        case .disabled: return "Нет действия"
+        }
+    }
+}
+
+enum DoubleTapBinding: String, CaseIterable, Identifiable {
+    case backward, forward, playPause, controls, disabled
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .backward: return "Назад"
+        case .forward: return "Вперёд"
+        case .playPause: return "Воспроизведение / пауза"
+        case .controls: return "Показать / скрыть управление"
+        case .disabled: return "Нет действия"
+        }
+    }
+}
+
 enum VideoGesturePolicy {
+    static func doubleTap(startX: Double, width: Double, left: DoubleTapBinding,
+                          right: DoubleTapBinding, allowsSeek: Bool) -> DoubleTapBinding {
+        guard startX.isFinite, width.isFinite, width > 0,
+              startX >= 0, startX <= width else { return .disabled }
+        let action = startX < width / 2 ? left : right
+        if !allowsSeek && (action == .backward || action == .forward) { return .disabled }
+        return action
+    }
+
     static func action(dx: Double, dy: Double, startX: Double, width: Double,
-                       allowsSeek: Bool, allowsBrightness: Bool, allowsVolume: Bool) -> VideoGestureAction? {
+                       allowsSeek: Bool, allowsBrightness: Bool, allowsVolume: Bool,
+                       left: VerticalGestureBinding = .brightness,
+                       right: VerticalGestureBinding = .volume) -> VideoGestureAction? {
         guard dx.isFinite, dy.isFinite, startX.isFinite, width.isFinite, width > 0,
               max(abs(dx), abs(dy)) >= 12 else { return nil }
         if abs(dx) >= abs(dy) * 1.25 {
             return allowsSeek ? .seek : nil
         }
         if abs(dy) >= abs(dx) * 1.25 {
-            if startX < width / 2 { return allowsBrightness ? .brightness : nil }
-            return allowsVolume ? .volume : nil
+            switch startX < width / 2 ? left : right {
+            case .brightness: return allowsBrightness ? .brightness : nil
+            case .volume: return allowsVolume ? .volume : nil
+            case .disabled: return nil
+            }
         }
         return nil
     }
@@ -24,11 +64,13 @@ enum VideoGesturePolicy {
         return min(1, max(0, initial - dy / height))
     }
 
-    static func position(_ initial: Double, dx: Double, width: Double, duration: Double) -> Double {
+    static func position(_ initial: Double, dx: Double, width: Double, duration: Double,
+                         spanSeconds: Double = 120) -> Double {
         guard initial.isFinite, dx.isFinite, width.isFinite, width > 0,
               duration.isFinite, duration > 0 else { return 0 }
         // One full screen swipe moves at most two minutes (or 25% for short clips).
-        let span = min(120, duration / 4)
+        let maximum = spanSeconds.isFinite ? min(600, max(15, spanSeconds)) : 120
+        let span = min(maximum, duration / 4)
         return min(duration, max(0, initial + dx / width * span))
     }
 }
