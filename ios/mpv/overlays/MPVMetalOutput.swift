@@ -28,9 +28,13 @@ final class MPVMetalOutput: MTKView {
 
     /// completion owns the producer gate until GPU work has finished.
     /// No synchronous GPU wait on the main thread.
-    func present(_ frame: MPVPixelFrame, completion: @escaping (Bool) -> Void) {
-        guard let drawable = currentDrawable, let command = commands.makeCommandBuffer() else {
-            completion(true) // Offscreen/zero-size frames may be dropped.
+    func present(_ frame: MPVPixelFrame, completion: @escaping (MPVFrameResult) -> Void) {
+        guard let drawable = currentDrawable else {
+            completion(.skipped)
+            return
+        }
+        guard let command = commands.makeCommandBuffer() else {
+            completion(.failed)
             return
         }
         let width = CGFloat(drawable.texture.width)
@@ -43,7 +47,7 @@ final class MPVMetalOutput: MTKView {
         command.present(drawable)
         command.addCompletedHandler { result in
             // Explicitly retain the pixel buffer while the GPU reads it.
-            withExtendedLifetime(frame) { completion(result.status == .completed) }
+            withExtendedLifetime(frame) { completion(result.status == .completed ? .submitted : .failed) }
         }
         command.commit()
     }

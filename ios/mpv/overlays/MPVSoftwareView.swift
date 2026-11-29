@@ -28,6 +28,18 @@ public final class MPVSoftwareView: UIView {
     // Main-thread-only display lifetime.
     private var closed = false
     public var onRenderError: ((Int32) -> Void)?
+    public let vidraneMetrics = MPVRenderMetrics()
+    private var suspended = false
+
+    /// Stop producing frames while the app is inactive. The render context
+    /// remains valid and a new frame is requested when foregrounded.
+    public func setVidraneSuspended(_ value: Bool) {
+        renderQueue.async { [weak self] in
+            guard let self, !self.stopped else { return }
+            self.suspended = value
+            if !value { self.dirty = true }
+        }
+    }
 
     public init(core: MPVCore, output: MPVPixelOutput = .coreAnimation) {
         self.core = core
@@ -92,18 +104,23 @@ public final class MPVSoftwareView: UIView {
     }
 
     private func draw() {
-        guard !stopped, let context = renderContext, width > 0, height > 0 else { return }
+        guard !stopped, !suspended, let context = renderContext, width > 0, height > 0 else { return }
         let flags = mpv_render_context_update(context)
         if flags & UInt64(MPV_RENDER_UPDATE_FRAME.rawValue) != 0 { dirty = true }
         guard dirty else { return }
         // At most one immutable frame queued to the main thread.
-        guard delivery.wait(timeout: .now()) == .success else { return }
+        guard delivery.wait(timeout: .now()) == .success else {
+            vidraneMetrics.record(.skipped)
+            return
+        }
+        let began = ProcessInfo.processInfo.systemUptime
         var handedOff = false
         defer { if !handedOff { delivery.signal() } }
         guard let buffer = pool.next(width: width, height: height),
               CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess else {
             // Backpressure is normal for an occasional frame, but report
             // persistent allocation failure instead of leaving a black view.
+            vidraneMetrics.record(.skipped)
             consecutiveBufferFailures += 1
             if consecutiveBufferFailures >= 90 {
                 stopped = true
@@ -117,10 +134,16 @@ public final class MPVSoftwareView: UIView {
         consecutiveBufferFailures = 0
         var locked = true
         defer { if locked { CVPixelBufferUnlockBaseAddress(buffer, []) } }
-        guard let pixels = CVPixelBufferGetBaseAddress(buffer) else { return }
+        guard let pixels = CVPixelBufferGetBaseAddress(buffer) else {
+            vidraneMetrics.record(.failed)
+            return
+        }
         let stride = CVPixelBufferGetBytesPerRow(buffer)
         guard stride >= width * 4, stride % 4 == 0,
-              Int(bitPattern: pixels) % 4 == 0 else { return }
+              Int(bitPattern: pixels) % 4 == 0 else {
+            vidraneMetrics.record(.failed)
+            return
+        }
         var size: [Int32] = [Int32(width), Int32(height)]
         var rowBytes = stride
         var block: Int32 = 0
@@ -142,6 +165,7 @@ public final class MPVSoftwareView: UIView {
             }
         }
         if status < 0 {
+            vidraneMetrics.record(.failed)
             stopped = true
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.closed else { return }
@@ -154,14 +178,21 @@ public final class MPVSoftwareView: UIView {
         CVPixelBufferUnlockBaseAddress(buffer, [])
         locked = false
         let frame = MPVPixelFrame(buffer: buffer, hostTime: ProcessInfo.processInfo.systemUptime)
+        vidraneMetrics.recordPreparation(seconds: frame.hostTime - began)
         handedOff = true
         let gate = delivery
+        let metrics = vidraneMetrics
         DispatchQueue.main.async { [weak self] in
-            guard let self, !self.closed else { gate.signal(); return }
+            guard let self, !self.closed, UIApplication.shared.applicationState == .active else {
+                metrics.record(.skipped)
+                gate.signal()
+                return
+            }
             if let metal = self.metal {
-                metal.present(frame) { [weak self] ok in
+                metal.present(frame) { [weak self] result in
+                    metrics.record(result, deliverySeconds: ProcessInfo.processInfo.systemUptime - frame.hostTime)
                     gate.signal()
-                    if !ok {
+                    if result == .failed {
                         DispatchQueue.main.async {
                             guard let self, !self.closed else { return }
                             self.onRenderError?(-1)
@@ -169,12 +200,17 @@ public final class MPVSoftwareView: UIView {
                     }
                 }
             } else if let output = self.sampleOutput {
-                let ok = output.present(frame)
+                let result = output.present(frame)
+                metrics.record(result, deliverySeconds: ProcessInfo.processInfo.systemUptime - frame.hostTime)
                 gate.signal()
-                if !ok { self.onRenderError?(-1) }
+                if result == .failed { self.onRenderError?(-1) }
             } else {
-                self.layer.contents = frame.makeImage()
+                let image = frame.makeImage()
+                if let image { self.layer.contents = image }
+                metrics.record(image == nil ? .failed : .submitted,
+                    deliverySeconds: ProcessInfo.processInfo.systemUptime - frame.hostTime)
                 gate.signal()
+                if image == nil { self.onRenderError?(-1) }
             }
         }
     }

@@ -56,6 +56,8 @@ jobs:
           /tmp/vidrane-renderer-smoke
           swiftc ios/mpv/overlays/MPVPixelFrame.swift tests/PixelFrameSmoke.swift -o /tmp/vidrane-pixel-frame-smoke
           /tmp/vidrane-pixel-frame-smoke
+          swiftc ios/mpv/overlays/MPVRenderMetrics.swift tests/RenderMetricsSmoke.swift -o /tmp/vidrane-render-metrics-smoke
+          /tmp/vidrane-render-metrics-smoke
       - name: AVFoundation asset compatibility smoke
         if: matrix.profile == 'Personal'
         run: |

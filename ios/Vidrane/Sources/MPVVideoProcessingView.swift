@@ -120,6 +120,19 @@ struct MPVVideoProcessingView: View {
                     Text("Счётчики сообщает libmpv; это не измерение FPS поверхности Metal или дисплея.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
+                Section("Статистика поверхности") {
+                    if let stats = session.renderMetrics {
+                        LabeledContent("Подготовлено кадров", value: String(stats.prepared))
+                        LabeledContent("Принято выводом", value: String(stats.submitted))
+                        LabeledContent("Пропущено попыток", value: String(stats.skipped))
+                        LabeledContent("Ошибки вывода", value: String(stats.failed))
+                        LabeledContent("Темп передачи (кадр/с)", value: metric(stats.submissionFPS, format: "%.2f"))
+                        LabeledContent("Средняя подготовка (мс)", value: metric(stats.meanPreparationMS, format: "%.2f"))
+                        LabeledContent("Средняя доставка (мс)", value: metric(stats.meanDeliveryMS, format: "%.2f"))
+                    } else { Text("Ожидание данных рендерера") }
+                    Text("Принятый кадр не равнозначен кадру, физически показанному дисплеем. Пропуски — попытки при занятости буфера или поверхности, включая повторные попытки. Средние значения накоплены за жизнь текущего контекста.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 VideoDiagnosticsView(diagnostics: session.diagnostics)
             }
             .navigationTitle("Изображение")

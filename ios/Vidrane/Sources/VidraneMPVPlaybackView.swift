@@ -48,6 +48,14 @@ final class VidraneMPVSession: ObservableObject {
     @Published private(set) var renderer: MPVRendererBackend?
     let rendererPreference: MPVRendererPreference
     @Published private(set) var performance = VideoPerformanceMetrics()
+    @Published private(set) var renderMetrics: MPVRenderSnapshot?
+    private var rendererMetricsSource: MPVRenderMetrics?
+    private var suspendRenderer: ((Bool) -> Void)?
+
+    func registerMetrics(_ metrics: MPVRenderMetrics, suspend: ((Bool) -> Void)? = nil) {
+        rendererMetricsSource = metrics
+        suspendRenderer = suspend
+    }
     var canRestartRenderer: Bool {
         rendererFailed || (!initialResume && seekState.pending == nil && (fileReady || errorMessage != nil))
     }
@@ -369,7 +377,8 @@ final class VidraneMPVSession: ObservableObject {
     }
 
     func sceneChanged(_ phase: ScenePhase, allowBackgroundAudio: Bool) {
-        guard started, isCurrent() else { return }
+        guard started, !coreShutdown, isCurrent() else { return }
+        suspendRenderer?(phase != .active)
         if phase != .active { tick(); savePosition() }
         // Do not promise background OpenGL rendering. Audio-only files
         // may continue under the existing iOS audio background mode.
@@ -503,6 +512,9 @@ final class VidraneMPVSession: ObservableObject {
             avSyncSeconds: core.getPropertyDouble("avsync")
         )
         if metrics != performance { performance = metrics }
+        if let snapshot = rendererMetricsSource?.snapshot(), snapshot != renderMetrics {
+            renderMetrics = snapshot
+        }
     }
 
     private func updateSourceSize() {
@@ -749,6 +761,8 @@ final class VidraneMPVSession: ObservableObject {
         reachedEnd = false
         sink.receive = nil
         importedSubtitles.removeAll()
+        rendererMetricsSource = nil
+        suspendRenderer = nil
         detachRenderer = nil
     }
 }
@@ -771,6 +785,7 @@ private struct MPVRenderSurface: UIViewRepresentable {
                     video.backgroundColor = .black
                     do {
                         try video.attachRenderContext()
+                        session.registerMetrics(video.vidraneMetrics)
                         video.onVidraneRenderError = { [weak session] _ in
                             session?.reportRendererFailure(.openGL)
                         }
@@ -786,6 +801,9 @@ private struct MPVRenderSurface: UIViewRepresentable {
                     let video = MPVSoftwareView(core: session.core, output: output)
                     do {
                         try video.attachRenderContext()
+                        session.registerMetrics(video.vidraneMetrics, suspend: { [weak video] value in
+                            video?.setVidraneSuspended(value)
+                        })
                         video.onRenderError = { [weak session] _ in
                             session?.reportRendererFailure(backend)
                         }
