@@ -60,16 +60,21 @@ final class MPVPictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
     }
 
     func stop() {
-        guard phase == .starting || phase == .active else { return }
-        timeout?.cancel()
+        guard phase.busy else { return }
         transition(.stopping)
         controller?.stopPictureInPicture()
-        // Some failed starts never deliver didStop. Never allow video in
-        // background indefinitely waiting for a missing system callback.
+        if phase == .stopping { monitorStop() }
+    }
+
+    private func monitorStop() {
+        timeout?.cancel()
+        // Both explicit and system-initiated stop can miss didStop. Keep the
+        // layer attached while AVKit still owns it; allow retry from the UI.
         timeout = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 10_000_000_000)
             guard !Task.isCancelled, let self, self.phase == .stopping else { return }
             if self.controller?.isPictureInPictureActive != true { self.transition(.idle) }
+            else { self.onError?("PiP ещё удерживает видеослой. Повторите закрытие окна.") }
         }
     }
 
@@ -103,8 +108,9 @@ final class MPVPictureInPicture: NSObject, AVPictureInPictureControllerDelegate,
     }
 
     func pictureInPictureControllerWillStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
-        guard controller === pictureInPictureController else { return }
+        guard controller === pictureInPictureController, phase.busy else { return }
         transition(.stopping)
+        monitorStop()
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {

@@ -93,7 +93,8 @@ final class VidraneMPVSession: ObservableObject {
         let possible = pip.possible && MPVPiPPolicy.canStart(duration: duration,
             hasVideo: tracks.contains(where: { $0.type == .video }),
             ready: fileReady && errorMessage == nil && !reachedEnd,
-            seeking: initialResume || seekState.pending != nil)
+            seeking: initialResume || seekState.pending != nil,
+            seekable: core.getPropertyBool("seekable") == true)
         if pipPossible != possible { pipPossible = possible }
     }
 
@@ -131,6 +132,7 @@ final class VidraneMPVSession: ObservableObject {
 
     private func skipPiP(_ interval: Double, completion: @escaping () -> Void) {
         guard started, !coreShutdown, isCurrent(), fileReady, seekState.pending == nil,
+              core.getPropertyBool("seekable") == true,
               let target = MPVPiPPolicy.skipTarget(position: core.timePosition ?? elapsed,
                 interval: interval, duration: duration) else { completion(); return }
         seek(to: target)
@@ -1108,6 +1110,7 @@ struct VidraneMPVPlaybackView: View {
                         if let onUseNative {
                             Button("Попробовать AVFoundation") { onUseNative(session.snapshot(), false) }
                                 .buttonStyle(.borderedProminent)
+                                .disabled(session.pipPhase.busy)
                         }
                     }
                     .padding(20)

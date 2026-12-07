@@ -7,9 +7,10 @@ enum MPVPiPPhase: Equatable {
 }
 
 enum MPVPiPPolicy {
-    static func canStart(duration: Double, hasVideo: Bool, ready: Bool, seeking: Bool) -> Bool {
+    static func canStart(duration: Double, hasVideo: Bool, ready: Bool, seeking: Bool,
+                         seekable: Bool) -> Bool {
         duration.isFinite && duration > 0 && duration < Double(Int64.max / 600)
-            && hasVideo && ready && !seeking
+            && hasVideo && ready && !seeking && seekable
     }
 
     static func skipTarget(position: Double, interval: Double, duration: Double) -> Double? {
