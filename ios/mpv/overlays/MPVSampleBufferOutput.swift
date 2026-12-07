@@ -1,14 +1,14 @@
 import UIKit
 import AVFoundation
 
-/// Foreground sample-buffer presentation, not a PiP controller.
+/// Sample-buffer presentation. The session owns the separate PiP controller.
 /// No independent media clock is introduced by this adapter.
 final class MPVSampleBufferOutput: UIView {
     override class var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
 
     private let clock = MPVSampleClock()
 
-    private var displayLayer: AVSampleBufferDisplayLayer {
+    var displayLayer: AVSampleBufferDisplayLayer {
         layer as! AVSampleBufferDisplayLayer
     }
 

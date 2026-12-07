@@ -1,6 +1,7 @@
 // Vidrane additive overlay for the pinned MPVKit package.
 // Uses the public software render API, not OpenGL or a second decoder.
 import UIKit
+import AVFoundation
 import CoreGraphics
 import CoreVideo
 import CMPV
@@ -27,6 +28,15 @@ public final class MPVSoftwareView: UIView {
     private let delivery = DispatchSemaphore(value: 1)
     // Main-thread-only display lifetime.
     private var closed = false
+    private var pipFramesAllowed = false
+
+    public var vidraneSampleBufferLayer: AVSampleBufferDisplayLayer? {
+        sampleOutput?.displayLayer
+    }
+
+    public func setVidranePiPFramesAllowed(_ value: Bool) {
+        pipFramesAllowed = value && sampleOutput != nil
+    }
     public var onRenderError: ((Int32) -> Void)?
     public let vidraneMetrics = MPVRenderMetrics()
     private var suspended = false
@@ -191,7 +201,8 @@ public final class MPVSoftwareView: UIView {
         let gate = delivery
         let metrics = vidraneMetrics
         DispatchQueue.main.async { [weak self] in
-            guard let self, !self.closed, UIApplication.shared.applicationState == .active else {
+            guard let self, !self.closed,
+                  UIApplication.shared.applicationState == .active || self.pipFramesAllowed else {
                 metrics.record(.skipped)
                 gate.signal()
                 return
@@ -225,6 +236,7 @@ public final class MPVSoftwareView: UIView {
 
     public func teardown() {
         closed = true
+        pipFramesAllowed = false
         onRenderError = nil
         layer.contents = nil
         metal?.removeFromSuperview()

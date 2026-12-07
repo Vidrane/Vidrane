@@ -60,6 +60,8 @@ jobs:
           /tmp/vidrane-render-metrics-smoke
           swiftc ios/mpv/overlays/MPVSampleClock.swift tests/SampleClockSmoke.swift -o /tmp/vidrane-sample-clock-smoke
           /tmp/vidrane-sample-clock-smoke
+          swiftc ios/Vidrane/Sources/MPVPiPPolicy.swift tests/MPVPiPPolicySmoke.swift -o /tmp/vidrane-pip-smoke
+          /tmp/vidrane-pip-smoke
       - name: AVFoundation asset compatibility smoke
         if: matrix.profile == 'Personal'
         run: |

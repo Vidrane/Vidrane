@@ -52,6 +52,96 @@ final class VidraneMPVSession: ObservableObject {
     private var rendererMetricsSource: MPVRenderMetrics?
     private var suspendRenderer: ((Bool) -> Void)?
     private var updateRendererTimeline: ((MPVSampleTimeline) -> Void)?
+    private let pip = MPVPictureInPicture()
+    @Published private(set) var pipPhase: MPVPiPPhase = .idle
+    @Published private(set) var pipPossible = false
+    @Published var pipError: String?
+    private var pipFramePermission: ((Bool) -> Void)?
+    private var pipSeekCompletion: (() -> Void)?
+    private var pipSeekTimeout: Task<Void, Never>?
+    private var sceneIsActive = true
+
+    func attachPiP(_ video: MPVSoftwareView) {
+        guard let layer = video.vidraneSampleBufferLayer else { return }
+        pipFramePermission = { [weak video] value in video?.setVidranePiPFramesAllowed(value) }
+        pip.onPhase = { [weak self] phase in
+            guard let self, self.started, self.isCurrent() else { return }
+            self.pipPhase = phase
+            self.pipFramePermission?(phase.permitsBackgroundFrames)
+            self.suspendRenderer?(!self.sceneIsActive && !phase.permitsBackgroundFrames)
+            if !phase.permitsBackgroundFrames && !self.sceneIsActive && !self.coreShutdown {
+                self.interruption.userPaused()
+                self.desiredPaused = true
+                self.core.pause()
+                self.isPaused = true
+                self.savePosition()
+            }
+        }
+        pip.onError = { [weak self] message in self?.pipError = message }
+        pip.setPlaying = { [weak self] playing in self?.setPiPPlaying(playing) }
+        pip.skip = { [weak self] interval, completion in
+            guard let self else { completion(); return }
+            self.skipPiP(interval, completion: completion)
+        }
+        pip.restore = { [weak self] in self?.isCurrent() == true }
+        pip.attach(layer)
+    }
+
+    private func updatePiP() {
+        guard renderer == .sampleBuffer else { return }
+        pip.update(paused: isPaused || reachedEnd, duration: duration)
+        let possible = pip.possible && MPVPiPPolicy.canStart(duration: duration,
+            hasVideo: tracks.contains(where: { $0.type == .video }),
+            ready: fileReady && errorMessage == nil && !reachedEnd,
+            seeking: initialResume || seekState.pending != nil)
+        if pipPossible != possible { pipPossible = possible }
+    }
+
+    func togglePiP() {
+        guard started, !coreShutdown, isCurrent() else { return }
+        if pipPhase.busy { pip.stop() }
+        else if pipPossible { pip.start() }
+    }
+
+    func stopPiP() { pip.stop() }
+
+    private func setPiPPlaying(_ playing: Bool) {
+        guard started, !coreShutdown, isCurrent(), fileReady, !reachedEnd else { return }
+        if playing {
+            guard !sleepPaused, !interruption.interrupted else { return }
+            desiredPaused = false
+            if !initialResume { core.play() }
+        } else {
+            interruption.userPaused()
+            desiredPaused = true
+            core.pause()
+            endBoost()
+            savePosition()
+        }
+        tick()
+    }
+
+    private func completePiPSeek() {
+        pipSeekTimeout?.cancel()
+        pipSeekTimeout = nil
+        let completion = pipSeekCompletion
+        pipSeekCompletion = nil
+        completion?()
+    }
+
+    private func skipPiP(_ interval: Double, completion: @escaping () -> Void) {
+        guard started, !coreShutdown, isCurrent(), fileReady, seekState.pending == nil,
+              let target = MPVPiPPolicy.skipTarget(position: core.timePosition ?? elapsed,
+                interval: interval, duration: duration) else { completion(); return }
+        seek(to: target)
+        guard seekState.pending != nil else { completion(); return }
+        pipSeekCompletion = completion
+        pipSeekTimeout = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 16_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.completePiPSeek()
+        }
+    }
 
     func registerMetrics(_ metrics: MPVRenderMetrics, suspend: ((Bool) -> Void)? = nil,
                          timeline: ((MPVSampleTimeline) -> Void)? = nil) {
@@ -68,7 +158,7 @@ final class VidraneMPVSession: ObservableObject {
         publish(timeline)
     }
     var canRestartRenderer: Bool {
-        rendererFailed || (!initialResume && seekState.pending == nil && (fileReady || errorMessage != nil))
+        !pipPhase.busy && (rendererFailed || (!initialResume && seekState.pending == nil && (fileReady || errorMessage != nil)))
     }
     private let initialRendererState: MPVRendererState?
     private var importedSubtitles: [(lease: ImportedSubtitleLease, id: Int64)] = []
@@ -228,6 +318,7 @@ final class VidraneMPVSession: ObservableObject {
         seekState.observe(position: position, seeking: core.getPropertyBool("seeking"),
                           now: ProcessInfo.processInfo.systemUptime)
         if wasPending && seekState.pending == nil {
+            completePiPSeek()
             if seekState.failed { seekError = "Превышено время ожидания перемотки." }
             else if let position, position < 5 { WatchHistory.shared.remove(url: request.url) }
             if initialResume {
@@ -248,6 +339,7 @@ final class VidraneMPVSession: ObservableObject {
         isBuffering = core.getPropertyBool("paused-for-cache") ?? false
         publishRendererTimeline(position: position,
             seeking: seekState.pending != nil || core.getPropertyBool("seeking") == true)
+        updatePiP()
         if Date().timeIntervalSince(lastSaved) >= 5 {
             savePosition()
         }
@@ -290,6 +382,7 @@ final class VidraneMPVSession: ObservableObject {
         guard started, isCurrent(), fileReady,
               let pending = seekState.begin(seconds, duration: core.duration ?? duration,
                 now: ProcessInfo.processInfo.systemUptime) else { return }
+        completePiPSeek()
         reachedEnd = false
         seekError = nil
         publishRendererTimeline(position: core.timePosition ?? elapsed, seeking: true)
@@ -392,11 +485,12 @@ final class VidraneMPVSession: ObservableObject {
 
     func sceneChanged(_ phase: ScenePhase, allowBackgroundAudio: Bool) {
         guard started, !coreShutdown, isCurrent() else { return }
-        suspendRenderer?(phase != .active)
+        sceneIsActive = phase == .active
+        suspendRenderer?(!sceneIsActive && !pipPhase.permitsBackgroundFrames)
         if phase != .active { tick(); savePosition() }
         // Do not promise background OpenGL rendering. Audio-only files
         // may continue under the existing iOS audio background mode.
-        if phase == .background && (!allowBackgroundAudio || !fileReady ||
+        if phase == .background && !pipPhase.permitsBackgroundFrames && (!allowBackgroundAudio || !fileReady ||
             tracks.contains(where: { $0.type == .video })) {
             interruption.userPaused()
             desiredPaused = true
@@ -730,6 +824,12 @@ final class VidraneMPVSession: ObservableObject {
     }
 
     func detachAndFinish() {
+        completePiPSeek()
+        pip.detach()
+        pipFramePermission?(false)
+        pipFramePermission = nil
+        pipPhase = .idle
+        pipPossible = false
         let detach = detachRenderer
         detachRenderer = nil
         detach?()
@@ -821,6 +921,7 @@ private struct MPVRenderSurface: UIViewRepresentable {
                         }, timeline: { [weak video] value in
                             video?.setVidraneTimeline(value)
                         })
+                        if backend == .sampleBuffer { session.attachPiP(video) }
                         video.onRenderError = { [weak session] _ in
                             session?.reportRendererFailure(backend)
                         }
@@ -930,19 +1031,30 @@ struct VidraneMPVPlaybackView: View {
                 Text(request.title).lineLimit(1).font(.subheadline.weight(.medium))
                 Spacer()
                 PlaybackQueueControls(queue: queue, requestID: request.id, beforeMove: session.savePosition)
+                    .disabled(session.pipPhase.busy)
                 PlaybackSessionMenu(queue: queue)
                 rendererMenu
+                if session.renderer == .sampleBuffer {
+                    Button { session.togglePiP() } label: {
+                        Image(systemName: session.pipPhase.busy ? "pip.exit" : "pip.enter")
+                    }
+                    .disabled(!session.pipPossible && !session.pipPhase.busy)
+                    .accessibilityLabel("Экспериментальный режим картинка в картинке")
+                }
                 if let onUseNative {
                     Button("Apple / AVFoundation") { onUseNative(session.snapshot(), false) }
                         .font(.caption)
+                        .disabled(session.pipPhase.busy)
                 }
                 Button {
                     controlsLocked = true
                     showControls = false
                 } label: { Image(systemName: "lock.open") }
                 .accessibilityLabel("Заблокировать управление")
+                .disabled(session.pipPhase.busy)
                 Button("Готово") { dismiss() }
                     .foregroundStyle(VidraneStyle.accent)
+                    .disabled(session.pipPhase.busy)
                 }
                 .padding(12)
             }
@@ -1059,6 +1171,11 @@ struct VidraneMPVPlaybackView: View {
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { event in
             if let audio = PlaybackAudioEvent(routeChange: event) { session.handleAudio(audio) }
         }
+        .alert("Картинка в картинке", isPresented: Binding(
+            get: { session.pipError != nil }, set: { if !$0 { session.pipError = nil } }
+        )) {
+            Button("OK", role: .cancel) { session.pipError = nil }
+        } message: { Text(session.pipError ?? "") }
         .alert("Скорость", isPresented: Binding(
             get: { session.speedError != nil }, set: { if !$0 { session.speedError = nil } }
         )) {
@@ -1073,11 +1190,13 @@ struct VidraneMPVPlaybackView: View {
         } message: { Text(session.seekError ?? "") }
         .onChange(of: session.operationState) { state in
             if state == .finished && session.isCurrent() {
-                queue.move(.ended, from: request.id, library: library)
+                if session.pipPhase.busy { session.stopPiP() }
+                else { queue.move(.ended, from: request.id, library: library) }
             }
         }
         .onChange(of: session.errorMessage) { error in
             guard error != nil, session.isCurrent() else { return }
+            if session.pipPhase.busy { session.stopPiP(); return }
             if session.rendererFailed {
                 if let fallback = session.rendererPreference.runtimeFallback(from: session.renderer) {
                     restartRenderer(fallback, automatic: true)
