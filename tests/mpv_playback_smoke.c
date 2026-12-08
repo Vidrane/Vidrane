@@ -67,6 +67,36 @@ static void set_paused(mpv_handle *p, int paused) {
     check(mpv_set_property(p, "pause", MPV_FORMAT_FLAG, &paused), "pause");
 }
 
+static void segment_repeat(const char *media) {
+    mpv_handle *p = mpv_create();
+    require(p != NULL, "segment test core");
+    option(p, "config", "no");
+    option(p, "vo", "null");
+    option(p, "ao", "null");
+    option(p, "hwdec", "no");
+    option(p, "pause", "yes");
+    check(mpv_initialize(p), "segment initialize");
+    const char *load[] = {"loadfile", media, "replace", NULL};
+    check(mpv_command(p, load), "segment media load");
+    wait_event(p, MPV_EVENT_FILE_LOADED, -1);
+    wait_event(p, MPV_EVENT_PLAYBACK_RESTART, -1);
+    double a = 0.3, b = 1.2;
+    check(mpv_set_property(p, "ab-loop-a", MPV_FORMAT_DOUBLE, &a), "mark A");
+    check(mpv_set_property(p, "ab-loop-b", MPV_FORMAT_DOUBLE, &b), "mark B");
+    set_paused(p, 0);
+    for (int pass = 0; pass < 2; pass++) {
+        wait_event(p, MPV_EVENT_SEEK, -1);
+        wait_event(p, MPV_EVENT_PLAYBACK_RESTART, -1);
+        double actual = position(p);
+        require(actual >= 0 && fabs(actual - a) <= 0.45, "A-B did not return to A");
+    }
+    check(mpv_set_property_string(p, "ab-loop-b", "no"), "clear B");
+    check(mpv_set_property_string(p, "ab-loop-a", "no"), "clear A");
+    wait_event(p, MPV_EVENT_END_FILE, MPV_END_FILE_REASON_EOF);
+    mpv_terminate_destroy(p);
+    puts("Real libmpv A-B repeat twice, clear and natural EOF passed");
+}
+
 static void subtitle_restart(const char *media, const char *subtitle) {
     // Reopen the same resource with a fresh core, as renderer restart does.
     // Each instance must discover the new track ID, not reuse an old ID.
@@ -177,6 +207,7 @@ int main(int argc, char **argv) {
     wait_event(p, MPV_EVENT_END_FILE, MPV_END_FILE_REASON_ERROR);
     mpv_terminate_destroy(p);
     puts("Real headless libmpv load, track selection, exact seek, pause, rate, EOF and corrupt-file error passed");
+    segment_repeat(argv[1]);
     subtitle_restart(argv[1], argv[3]);
     return 0;
 }

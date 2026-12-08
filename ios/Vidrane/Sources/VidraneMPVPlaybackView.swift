@@ -67,6 +67,7 @@ final class VidraneMPVSession: ObservableObject {
         pip.onPhase = { [weak self] phase in
             guard let self, self.started, self.isCurrent() else { return }
             self.pipPhase = phase
+            if !phase.permitsBackgroundFrames { self.completePiPSeek() }
             self.pipFramePermission?(phase.permitsBackgroundFrames)
             self.suspendRenderer?(!self.sceneIsActive && !phase.permitsBackgroundFrames)
             if !phase.permitsBackgroundFrames && !self.sceneIsActive && !self.coreShutdown {
@@ -291,6 +292,7 @@ final class VidraneMPVSession: ObservableObject {
             }
             isBuffering = false
         case .endFile(let reason):
+            completePiPSeek()
             // libmpv's MPV_END_FILE_REASON_ERROR is 4.
             if reason == 4 {
                 errorMessage = "libmpv не смог открыть или декодировать этот файл."
@@ -299,6 +301,7 @@ final class VidraneMPVSession: ObservableObject {
                 WatchHistory.shared.remove(url: request.url)
             }
         case .shutdown:
+            completePiPSeek()
             isPaused = true
             coreShutdown = true
             if !reachedEnd { errorMessage = "Сеанс libmpv неожиданно завершён." }
@@ -381,7 +384,7 @@ final class VidraneMPVSession: ObservableObject {
     }
 
     func seek(to seconds: Double) {
-        guard started, isCurrent(), fileReady,
+        guard started, !coreShutdown, isCurrent(), fileReady,
               let pending = seekState.begin(seconds, duration: core.duration ?? duration,
                 now: ProcessInfo.processInfo.systemUptime) else { return }
         completePiPSeek()
@@ -393,6 +396,7 @@ final class VidraneMPVSession: ObservableObject {
             _ = seekState.complete(pending.id, succeeded: false)
             initialResume = false
             seekError = "libmpv отклонил перемотку."
+            publishRendererTimeline(position: core.timePosition ?? elapsed, seeking: false)
             return
         }
         elapsed = pending.target

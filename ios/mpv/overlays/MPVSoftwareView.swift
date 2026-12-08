@@ -40,14 +40,20 @@ public final class MPVSoftwareView: UIView {
     public var onRenderError: ((Int32) -> Void)?
     public let vidraneMetrics = MPVRenderMetrics()
     private var suspended = false
+    // Producer epoch is render-queue owned; output epoch is main-thread owned.
+    private var producerEpoch: UInt64 = 0
+    private var outputEpoch: UInt64 = 0
 
     /// Stop producing frames while the app is inactive. The render context
     /// remains valid and a new frame is requested when foregrounded.
     public func setVidraneTimeline(_ timeline: MPVSampleTimeline) {
         guard sampleOutput?.updateTimeline(timeline) == true else { return }
+        outputEpoch &+= 1
+        let epoch = outputEpoch
         renderQueue.async { [weak self] in
             guard let self, !self.stopped else { return }
-            self.dirty = true
+            self.producerEpoch = epoch
+            if !timeline.seeking { self.dirty = true }
         }
     }
 
@@ -200,6 +206,7 @@ public final class MPVSoftwareView: UIView {
         handedOff = true
         let gate = delivery
         let metrics = vidraneMetrics
+        let epoch = producerEpoch
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.closed,
                   UIApplication.shared.applicationState == .active || self.pipFramesAllowed else {
@@ -219,6 +226,11 @@ public final class MPVSoftwareView: UIView {
                     }
                 }
             } else if let output = self.sampleOutput {
+                guard epoch == self.outputEpoch else {
+                    metrics.record(.skipped)
+                    gate.signal()
+                    return
+                }
                 let result = output.present(frame)
                 metrics.record(result, deliverySeconds: ProcessInfo.processInfo.systemUptime - frame.hostTime)
                 gate.signal()

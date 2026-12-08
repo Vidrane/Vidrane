@@ -21,11 +21,11 @@ final class MPVSampleBufferOutput: UIView {
     }
     required init?(coder: NSCoder) { fatalError("init(frame:) required") }
 
-    /// Return whether a fresh frame is required even for paused video.
+    /// Every discontinuity invalidates already queued producer frames.
     func updateTimeline(_ timeline: MPVSampleTimeline) -> Bool {
         let discontinuity = clock?.update(timeline) == true
         if discontinuity { displayLayer.flushAndRemoveImage() }
-        return discontinuity && !timeline.seeking
+        return discontinuity
     }
 
     func present(_ frame: MPVPixelFrame) -> MPVFrameResult {

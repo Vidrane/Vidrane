@@ -46,8 +46,36 @@ struct NativePlaybackIntegration {
         let paused = player.currentTime().seconds
         try await Task.sleep(nanoseconds: 350_000_000)
         guard abs(player.currentTime().seconds - paused) < 0.15 else { throw IntegrationError.invalidProgress }
+        // Exercise the same segment bounds used by the app and a real
+        // AVPlayer boundary observer, then prove clearing allows EOF.
+        var segment = PlaybackSegment()
+        precondition(segment.markA(0.5, duration: item.duration.seconds))
+        precondition(segment.markB(1.5, duration: item.duration.seconds))
+        let range = segment.range!
+        var hits = 0
+        let boundary = player.addBoundaryTimeObserver(
+            forTimes: [NSValue(time: CMTime(seconds: range.upperBound, preferredTimescale: 600))],
+            queue: .main) { hits += 1 }
+        do {
+            defer { player.removeTimeObserver(boundary) }
+            for pass in 1...2 {
+                player.pause()
+                let moved = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                    player.seek(to: CMTime(seconds: range.lowerBound, preferredTimescale: 600),
+                        toleranceBefore: .zero, toleranceAfter: .zero) { continuation.resume(returning: $0) }
+                }
+                guard moved, abs(player.currentTime().seconds - range.lowerBound) < 0.25
+                    else { throw IntegrationError.invalidSeek }
+                player.playImmediately(atRate: 1)
+                try await wait("A-B boundary \(pass)") { hits >= pass }
+                guard !ended else { throw IntegrationError.invalidProgress }
+            }
+        }
+        segment.clear()
+        precondition(!segment.shouldLoop(position: range.upperBound, playing: true, seeking: false))
         player.playImmediately(atRate: 1)
         try await wait("natural EOF") { ended }
+        print("Native AVPlayer two A-B boundary crossings and natural EOF after clear passed")
         print("Native AVPlayer playback, exact seek, pause, resume and EOF passed")
     }
 }

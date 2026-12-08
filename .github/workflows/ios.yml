@@ -91,7 +91,7 @@ jobs:
               f.setframerate(44100)
               f.writeframes(b"".join(struct.pack("<h", int(1000 * math.sin(2 * math.pi * 440 * i / 44100))) for i in range(44100 * 5)))
           PY
-          swiftc ios/Vidrane/Sources/PlaybackSeek.swift tests/NativePlaybackIntegration.swift -o /tmp/vidrane-native-playback
+          swiftc ios/Vidrane/Sources/PlaybackSeek.swift ios/Vidrane/Sources/PlaybackSegment.swift tests/NativePlaybackIntegration.swift -o /tmp/vidrane-native-playback
           /tmp/vidrane-native-playback "$RUNNER_TEMP/native-fixtures/playback.wav"
       - name: Local seek frame generation integration
         if: matrix.profile == 'Personal'
